@@ -2,124 +2,585 @@ import { MedicalDocument, Patient, User, PrescriptionItem, Anamnesis } from '../
 
 export const HEADER_LOGO_URL = "https://i.ibb.co/sJR9zQKt/upscalemedia-transformed-1.png";
 
-export function printAnamnesisDocument(anamnesis: Anamnesis, patient: Patient) {
-  const printWindow = window.open('', '_blank', 'width=900,height=800');
-  if (!printWindow) return;
+function formatSoapHtmlForPrint(rawHtml?: string): string {
+  if (!rawHtml || !rawHtml.trim()) {
+    return '<p class="empty-note">Sem anotações registradas.</p>';
+  }
 
-  const docDate = new Date(anamnesis.created_at || Date.now()).toLocaleDateString('pt-BR');
-  const docTime = new Date(anamnesis.created_at || Date.now()).toLocaleTimeString([], { hour: '2-digit', minute: '2-digit' });
+  if (typeof document === 'undefined') {
+    return rawHtml;
+  }
+
+  const root = document.createElement('div');
+  root.innerHTML = rawHtml;
+
+  const hasVisibleContent = (el: HTMLElement): boolean => {
+    const text = (el.textContent || '').replace(/\u00a0/g, ' ').trim();
+    if (text.length > 0) return true;
+    return Boolean(el.querySelector('img, hr, table, ul, ol'));
+  };
+
+  // Split an element (potentially with nested inline tags) on <br> and '\n' into line fragments
+  const splitNodeByLineBreaks = (node: Node): Node[][] => {
+    if (node.nodeType === Node.TEXT_NODE) {
+      const text = node.textContent || '';
+      const parts = text.split(/\r?\n/);
+      return parts.map(part => (part.length > 0 ? [document.createTextNode(part)] : []));
+    }
+
+    if (node.nodeType !== Node.ELEMENT_NODE) {
+      return [[]];
+    }
+
+    const el = node as HTMLElement;
+    const tag = el.tagName.toLowerCase();
+
+    if (tag === 'br') {
+      return [[], []];
+    }
+
+    // Keep list, table, or void elements intact
+    if (['ul', 'ol', 'table', 'img', 'hr'].includes(tag)) {
+      return [[el.cloneNode(true)]];
+    }
+
+    // Inline or block container: recursively split children and re-wrap if inline
+    const lines: Node[][] = [[]];
+    Array.from(el.childNodes).forEach(child => {
+      const childLines = splitNodeByLineBreaks(child);
+      childLines.forEach((lineNodes, idx) => {
+        if (idx > 0) {
+          lines.push([]);
+        }
+        if (lineNodes.length > 0) {
+          lines[lines.length - 1].push(...lineNodes);
+        }
+      });
+    });
+
+    const isBlock = ['div', 'p', 'section', 'article', 'blockquote', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'].includes(tag);
+    if (isBlock) {
+      return lines;
+    }
+
+    // Inline tag (span, b, strong, i, em, u, font, etc.): wrap each non-empty line in a clone of the inline tag
+    return lines.map(lineNodes => {
+      if (lineNodes.length === 0) return [];
+      const wrapper = el.cloneNode(false) as HTMLElement;
+      lineNodes.forEach(n => wrapper.appendChild(n));
+      return [wrapper];
+    });
+  };
+
+  const output = document.createElement('div');
+  let inlineBuffer: Node[] = [];
+
+  const appendBlockOrSpacer = (nodes: Node[], sourceStyle?: string | null, sourceAlign?: string | null) => {
+    const block = document.createElement('div');
+    block.className = 'soap-p';
+    if (sourceAlign) {
+      block.style.textAlign = sourceAlign;
+    } else if (sourceStyle && /text-align\s*:\s*([^;]+)/i.test(sourceStyle)) {
+      const match = sourceStyle.match(/text-align\s*:\s*([^;]+)/i);
+      if (match) block.style.textAlign = match[1].trim();
+    }
+
+    nodes.forEach(n => block.appendChild(n));
+
+    if (hasVisibleContent(block)) {
+      output.appendChild(block);
+    } else {
+      // Avoid stacking multiple consecutive empty spacers
+      const lastChild = output.lastElementChild;
+      if (lastChild && !lastChild.classList.contains('soap-spacer')) {
+        const spacer = document.createElement('div');
+        spacer.className = 'soap-spacer';
+        output.appendChild(spacer);
+      }
+    }
+  };
+
+  const flushInlineBuffer = () => {
+    if (inlineBuffer.length === 0) return;
+    const temp = document.createElement('div');
+    inlineBuffer.forEach(n => temp.appendChild(n));
+    const lines = splitNodeByLineBreaks(temp);
+    lines.forEach(lineNodes => appendBlockOrSpacer(lineNodes));
+    inlineBuffer = [];
+  };
+
+  const processChildren = (parent: HTMLElement) => {
+    Array.from(parent.childNodes).forEach(child => {
+      if (child.nodeType === Node.ELEMENT_NODE) {
+        const el = child as HTMLElement;
+        const tag = el.tagName.toLowerCase();
+
+        if (['ul', 'ol', 'table', 'hr'].includes(tag)) {
+          flushInlineBuffer();
+          output.appendChild(el.cloneNode(true));
+          return;
+        }
+
+        if (['div', 'p', 'blockquote', 'h1', 'h2', 'h3', 'h4', 'h5', 'h6'].includes(tag)) {
+          flushInlineBuffer();
+          // If it contains nested block tags, recurse; otherwise split by line breaks
+          const hasNestedBlocks = Boolean(el.querySelector('div, p, ul, ol, table, blockquote, h1, h2, h3, h4, h5, h6'));
+          if (hasNestedBlocks) {
+            processChildren(el);
+          } else {
+            const styleAttr = el.getAttribute('style');
+            const alignAttr = el.getAttribute('align');
+            const lines = splitNodeByLineBreaks(el);
+            lines.forEach(lineNodes => appendBlockOrSpacer(lineNodes, styleAttr, alignAttr));
+          }
+          return;
+        }
+
+        if (tag === 'br') {
+          flushInlineBuffer();
+          const lastChild = output.lastElementChild;
+          if (lastChild && !lastChild.classList.contains('soap-spacer')) {
+            const spacer = document.createElement('div');
+            spacer.className = 'soap-spacer';
+            output.appendChild(spacer);
+          }
+          return;
+        }
+      }
+
+      inlineBuffer.push(child.cloneNode(true));
+    });
+    flushInlineBuffer();
+  };
+
+  processChildren(root);
+
+  // Remove leading/trailing spacers
+  while (output.firstElementChild?.classList.contains('soap-spacer')) {
+    output.removeChild(output.firstElementChild);
+  }
+  while (output.lastElementChild?.classList.contains('soap-spacer')) {
+    output.removeChild(output.lastElementChild);
+  }
+
+  return output.innerHTML || '<p class="empty-note">Sem anotações registradas.</p>';
+}
+
+export function printAnamnesisDocument(anamnesis: Anamnesis, patient: Patient): boolean {
+  const printWindow = window.open('', '_blank', 'width=900,height=800');
+  if (!printWindow) return false;
+
+  const createdAt = anamnesis.created_at ? new Date(anamnesis.created_at) : new Date();
+  const docDate = createdAt.toLocaleDateString('pt-BR');
+  const docTime = createdAt.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
   const doctorName = anamnesis.doctor?.name || 'Médico Responsável';
   const doctorCrm = anamnesis.doctor?.crm ? `CRM: ${anamnesis.doctor.crm}` : '';
 
+  const formatSafeDob = (dob?: string) => {
+    if (!dob) return '';
+    const parts = dob.split('T')[0].split('-');
+    if (parts.length === 3) return `${parts[2]}/${parts[1]}/${parts[0]}`;
+    return new Date(dob).toLocaleDateString('pt-BR');
+  };
+
   const calculateAge = (dob?: string) => {
     if (!dob) return '';
-    const diff = Date.now() - new Date(dob).getTime();
+    const parts = dob.split('T')[0].split('-');
+    const birthDate = parts.length === 3
+      ? new Date(Number(parts[0]), Number(parts[1]) - 1, Number(parts[2]))
+      : new Date(dob);
+    const diff = Date.now() - birthDate.getTime();
     const ageDate = new Date(diff);
     return Math.abs(ageDate.getUTCFullYear() - 1970) + ' anos';
   };
+
+  const dobFormatted = formatSafeDob(patient.dob);
+  const ageFormatted = calculateAge(patient.dob);
+
+  const sHtml = formatSoapHtmlForPrint(anamnesis.soap?.s);
+  const oHtml = formatSoapHtmlForPrint(anamnesis.soap?.o);
+  const aHtml = formatSoapHtmlForPrint(anamnesis.soap?.a);
+  const pHtml = formatSoapHtmlForPrint(anamnesis.soap?.p);
 
   const html = `
     <!DOCTYPE html>
     <html lang="pt-BR">
     <head>
       <meta charset="UTF-8">
-      <title>Prontuário / Anamnese - ${patient.name}</title>
-      <script src="https://cdn.tailwindcss.com"></script>
-      <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
+      <title>Consulta - ${patient.name}</title>
       <style>
-        body { font-family: 'Inter', sans-serif; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-        @page { size: A4; margin: 1.5cm; }
-        .break-inside-avoid { page-break-inside: avoid; }
+        @page { size: A4; margin: 1cm 1.2cm; }
+        * { box-sizing: border-box; }
+        body {
+          font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', Roboto, 'Helvetica Neue', Arial, sans-serif;
+          -webkit-print-color-adjust: exact;
+          print-color-adjust: exact;
+          margin: 0;
+          padding: 0;
+          color: #0f172a;
+          background: #ffffff;
+        }
+        .page-container {
+          max-width: 820px;
+          margin: 0 auto;
+        }
+        .break-inside-avoid {
+          break-inside: avoid;
+          page-break-inside: avoid;
+        }
+
+        /* Cabeçalho compacto */
+        .header-card {
+          border: 1px solid #cbd5e1;
+          border-radius: 10px;
+          overflow: hidden;
+          margin-bottom: 14px;
+          break-inside: avoid;
+          page-break-inside: avoid;
+        }
+        .header-top {
+          display: flex;
+          align-items: center;
+          gap: 14px;
+          padding: 9px 14px;
+          background: #ffffff;
+          border-bottom: 1px solid #e2e8f0;
+        }
+        .header-logo {
+          height: 44px;
+          width: auto;
+          object-fit: contain;
+          flex-shrink: 0;
+        }
+        .header-divider {
+          width: 1px;
+          height: 36px;
+          background: #e2e8f0;
+          flex-shrink: 0;
+        }
+        .patient-info {
+          flex: 1;
+          min-width: 0;
+        }
+        .patient-name-row {
+          display: flex;
+          align-items: baseline;
+          justify-content: space-between;
+          gap: 8px;
+        }
+        .patient-name {
+          font-size: 13.5px;
+          font-weight: 700;
+          color: #0f172a;
+          text-transform: uppercase;
+          letter-spacing: -0.01em;
+          margin: 0;
+          line-height: 1.25;
+        }
+        .insurance-badge {
+          font-size: 9.5px;
+          font-weight: 600;
+          color: #1e3a8a;
+          background: #eff6ff;
+          border: 1px solid #dbeafe;
+          padding: 1px 8px;
+          border-radius: 9999px;
+          flex-shrink: 0;
+        }
+        .patient-meta {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          gap: 4px 14px;
+          margin-top: 4px;
+          font-size: 10.5px;
+          color: #475569;
+        }
+        .meta-label {
+          color: #64748b;
+          font-weight: 700;
+          text-transform: uppercase;
+          font-size: 9px;
+          letter-spacing: 0.04em;
+        }
+        .meta-value {
+          font-weight: 500;
+          color: #1e293b;
+        }
+        .meta-mono {
+          font-family: ui-monospace, SFMono-Regular, Menlo, Monaco, Consolas, monospace;
+          font-weight: 500;
+          color: #1e293b;
+        }
+        .header-consult {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          justify-content: space-between;
+          gap: 4px 14px;
+          padding: 6px 14px;
+          background: #f8fafc;
+          font-size: 10.5px;
+          color: #334155;
+        }
+        .consult-left {
+          display: flex;
+          flex-wrap: wrap;
+          align-items: center;
+          gap: 4px 8px;
+        }
+        .consult-tag {
+          font-weight: 700;
+          color: #1e3a8a;
+          text-transform: uppercase;
+          font-size: 10px;
+          letter-spacing: 0.04em;
+        }
+        .dot {
+          color: #cbd5e1;
+        }
+        .draft-badge {
+          padding: 1px 6px;
+          background: #fef3c7;
+          color: #92400e;
+          border-radius: 4px;
+          font-size: 9px;
+          font-weight: 700;
+          text-transform: uppercase;
+        }
+
+        /* SOAP */
+        .soap-sections {
+          display: flex;
+          flex-direction: column;
+          gap: 12px;
+        }
+        .soap-header {
+          display: flex;
+          align-items: center;
+          gap: 6px;
+          padding-bottom: 4px;
+          margin-bottom: 6px;
+          border-bottom: 1px solid #e2e8f0;
+          break-after: avoid;
+          page-break-after: avoid;
+        }
+        .soap-badge {
+          width: 17px;
+          height: 17px;
+          border-radius: 4px;
+          color: #ffffff;
+          font-size: 10px;
+          font-weight: 700;
+          display: inline-flex;
+          align-items: center;
+          justify-content: center;
+          flex-shrink: 0;
+        }
+        .soap-title {
+          font-size: 11.5px;
+          font-weight: 700;
+          text-transform: uppercase;
+          letter-spacing: 0.03em;
+          margin: 0;
+        }
+        .soap-s .soap-header { border-bottom-color: #c7d2fe; }
+        .soap-s .soap-badge { background: #312e81; }
+        .soap-s .soap-title { color: #312e81; }
+
+        .soap-o .soap-header { border-bottom-color: #a7f3d0; }
+        .soap-o .soap-badge { background: #064e3b; }
+        .soap-o .soap-title { color: #064e3b; }
+
+        .soap-a .soap-header { border-bottom-color: #fde68a; }
+        .soap-a .soap-badge { background: #78350f; }
+        .soap-a .soap-title { color: #78350f; }
+
+        .soap-p .soap-header { border-bottom-color: #e9d5ff; }
+        .soap-p .soap-badge { background: #581c87; }
+        .soap-p .soap-title { color: #581c87; }
+
+        .soap-content {
+          padding-left: 6px;
+          font-size: 10.5px;
+          line-height: 1.38;
+          color: #334155;
+          text-align: justify;
+        }
+        .soap-content * {
+          font-size: 10.5px !important;
+          line-height: 1.38 !important;
+        }
+        .soap-content .soap-p,
+        .soap-content p,
+        .soap-content li {
+          break-inside: avoid;
+          page-break-inside: avoid;
+          orphans: 2;
+          widows: 2;
+          margin: 0 0 2.5px 0;
+        }
+        .soap-content .soap-spacer {
+          height: 5px;
+        }
+        .soap-content ul {
+          list-style-type: disc;
+          padding-left: 16px;
+          margin: 3px 0;
+        }
+        .soap-content ol {
+          list-style-type: decimal;
+          padding-left: 16px;
+          margin: 3px 0;
+        }
+        .empty-note {
+          color: #94a3b8;
+          font-style: italic;
+        }
+
+        /* Carimbo e assinatura com margem-top generosa para carimbo real */
+        .signature-section {
+          margin-top: 76px;
+          text-align: center;
+          break-inside: avoid;
+          page-break-inside: avoid;
+        }
+        .signature-line {
+          display: inline-block;
+          border-top: 1px solid #475569;
+          padding-top: 5px;
+          padding-left: 36px;
+          padding-right: 36px;
+          min-width: 260px;
+        }
+        .doctor-name {
+          font-weight: 700;
+          font-size: 11.5px;
+          color: #0f172a;
+          margin: 0;
+        }
+        .doctor-crm {
+          font-size: 10px;
+          color: #64748b;
+          margin: 2px 0 0 0;
+        }
+        .print-timestamp {
+          font-size: 9px;
+          color: #94a3b8;
+          font-style: italic;
+          margin: 8px 0 0 0;
+        }
       </style>
     </head>
-    <body class="bg-white text-slate-900 p-8 max-w-4xl mx-auto">
-      <div class="border-b-2 border-slate-900 pb-6 mb-8 flex justify-between items-end">
-        <div>
-          <div class="flex items-center gap-3 mb-2">
-            <img src="${HEADER_LOGO_URL}" alt="Genesis" class="h-12 w-auto object-contain" />
-            <h1 class="text-3xl font-bold tracking-tight text-slate-900">GENESIS MEDICAL</h1>
+    <body>
+      <div class="page-container">
+
+        <!-- Cabeçalho Compacto: Logotipo à esquerda + Dados do Paciente ao lado + Dados da Consulta logo abaixo -->
+        <div class="header-card">
+          <div class="header-top">
+            <img src="${HEADER_LOGO_URL}" alt="Logo" class="header-logo" />
+            <div class="header-divider"></div>
+            <div class="patient-info">
+              <div class="patient-name-row">
+                <h1 class="patient-name">${patient.name}</h1>
+                ${patient.insurance_plan ? `<span class="insurance-badge">${patient.insurance_plan}</span>` : ''}
+              </div>
+              <div class="patient-meta">
+                <span><strong class="meta-label">CPF:</strong> <span class="meta-mono">${patient.cpf || 'Não informado'}</span></span>
+                ${dobFormatted ? `<span><strong class="meta-label">Nasc.:</strong> <span class="meta-value">${dobFormatted}</span></span>` : ''}
+                ${ageFormatted ? `<span><strong class="meta-label">Idade:</strong> <span class="meta-value">${ageFormatted}</span></span>` : ''}
+                ${patient.contact ? `<span><strong class="meta-label">Tel.:</strong> <span class="meta-value">${patient.contact}</span></span>` : ''}
+              </div>
+            </div>
           </div>
-          <p class="text-xs text-slate-500 uppercase tracking-widest pl-1">Relatório de Atendimento Clínico (Anamnese)</p>
+
+          <!-- Dados da consulta logo abaixo -->
+          <div class="header-consult">
+            <div class="consult-left">
+              <span class="consult-tag">Consulta Clínica</span>
+              <span class="dot">•</span>
+              <span>Data: <strong>${docDate}</strong></span>
+              <span class="dot">•</span>
+              <span>Hora: <strong>${docTime}</strong></span>
+              ${anamnesis.status === 'draft' ? '<span class="draft-badge">Rascunho</span>' : ''}
+            </div>
+            <div>
+              <span>Médico(a): <strong>Dr(a). ${doctorName}</strong>${doctorCrm ? ` <span style="color:#64748b">(${doctorCrm})</span>` : ''}</span>
+            </div>
+          </div>
         </div>
-        <div class="text-right">
-          <p class="text-sm font-medium text-slate-600">Data: <span class="font-bold text-slate-900">${docDate}</span></p>
-          <p class="text-sm font-medium text-slate-600">Hora: <span class="font-bold text-slate-900">${docTime}</span></p>
+
+        <!-- Conteúdo SOAP com quebra natural entre parágrafos -->
+        <div class="soap-sections">
+          <div class="soap-s">
+            <div class="soap-header">
+              <span class="soap-badge">S</span>
+              <h3 class="soap-title">Subjetivo</h3>
+            </div>
+            <div class="soap-content">${sHtml}</div>
+          </div>
+
+          <div class="soap-o">
+            <div class="soap-header">
+              <span class="soap-badge">O</span>
+              <h3 class="soap-title">Objetivo</h3>
+            </div>
+            <div class="soap-content">${oHtml}</div>
+          </div>
+
+          <div class="soap-a">
+            <div class="soap-header">
+              <span class="soap-badge">A</span>
+              <h3 class="soap-title">Avaliação</h3>
+            </div>
+            <div class="soap-content">${aHtml}</div>
+          </div>
+
+          <div class="soap-p">
+            <div class="soap-header">
+              <span class="soap-badge">P</span>
+              <h3 class="soap-title">Plano</h3>
+            </div>
+            <div class="soap-content">${pHtml}</div>
+          </div>
         </div>
+
+        <!-- Linha de carimbo / assinatura com espaço para carimbo real -->
+        <div class="signature-section">
+          <div class="signature-line">
+            <p class="doctor-name">Dr(a). ${doctorName}</p>
+            ${doctorCrm ? `<p class="doctor-crm">${doctorCrm}</p>` : ''}
+          </div>
+          <p class="print-timestamp">Impresso em ${new Date().toLocaleDateString('pt-BR')} às ${new Date().toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' })}.</p>
+        </div>
+
       </div>
 
-      <div class="bg-slate-50 p-6 rounded-xl border border-slate-200 mb-8 grid grid-cols-2 gap-y-4 gap-x-8 text-sm break-inside-avoid shadow-sm">
-        <div>
-          <span class="block text-[10px] font-bold text-slate-500 uppercase mb-1 tracking-wider">Paciente</span>
-          <span class="text-lg font-bold text-slate-900 block">${patient.name}</span>
-        </div>
-        <div>
-          <span class="block text-[10px] font-bold text-slate-500 uppercase mb-1 tracking-wider">CPF</span>
-          <span class="text-base text-slate-800 font-mono">${patient.cpf || 'Não informado'}</span>
-        </div>
-        <div>
-          <span class="block text-[10px] font-bold text-slate-500 uppercase mb-1 tracking-wider">Idade / Data Nasc.</span>
-          <span class="text-base text-slate-800">${calculateAge(patient.dob)} ${patient.dob ? `(${new Date(patient.dob).toLocaleDateString('pt-BR')})` : ''}</span>
-        </div>
-        <div>
-          <span class="block text-[10px] font-bold text-slate-500 uppercase mb-1 tracking-wider">Médico Responsável</span>
-          <span class="text-base text-slate-800 font-medium">Dr(a). ${doctorName} ${doctorCrm}</span>
-        </div>
-      </div>
-
-      <div class="space-y-6">
-        <div class="break-inside-avoid">
-          <div class="flex items-center gap-2 border-b border-indigo-200 pb-2 mb-3">
-            <span class="bg-indigo-900 text-white w-6 h-6 flex items-center justify-center rounded text-xs font-bold">S</span> 
-            <h3 class="text-base font-bold text-indigo-900 uppercase">Subjetivo</h3>
-          </div>
-          <div class="text-sm leading-relaxed text-justify text-slate-700 pl-2">
-            ${anamnesis.soap?.s || '<p class="text-slate-400 italic">Sem anotações registradas.</p>'}
-          </div>
-        </div>
-
-        <div class="break-inside-avoid">
-          <div class="flex items-center gap-2 border-b border-emerald-200 pb-2 mb-3">
-            <span class="bg-emerald-900 text-white w-6 h-6 flex items-center justify-center rounded text-xs font-bold">O</span> 
-            <h3 class="text-base font-bold text-emerald-900 uppercase">Objetivo</h3>
-          </div>
-          <div class="text-sm leading-relaxed text-justify text-slate-700 pl-2">
-            ${anamnesis.soap?.o || '<p class="text-slate-400 italic">Sem anotações registradas.</p>'}
-          </div>
-        </div>
-
-        <div class="break-inside-avoid">
-          <div class="flex items-center gap-2 border-b border-amber-200 pb-2 mb-3">
-            <span class="bg-amber-900 text-white w-6 h-6 flex items-center justify-center rounded text-xs font-bold">A</span> 
-            <h3 class="text-base font-bold text-amber-900 uppercase">Avaliação</h3>
-          </div>
-          <div class="text-sm leading-relaxed text-justify text-slate-700 pl-2">
-            ${anamnesis.soap?.a || '<p class="text-slate-400 italic">Sem anotações registradas.</p>'}
-          </div>
-        </div>
-
-        <div class="break-inside-avoid">
-          <div class="flex items-center gap-2 border-b border-purple-200 pb-2 mb-3">
-            <span class="bg-purple-900 text-white w-6 h-6 flex items-center justify-center rounded text-xs font-bold">P</span> 
-            <h3 class="text-base font-bold text-purple-900 uppercase">Plano</h3>
-          </div>
-          <div class="text-sm leading-relaxed text-justify text-slate-700 pl-2">
-            ${anamnesis.soap?.p || '<p class="text-slate-400 italic">Sem anotações registradas.</p>'}
-          </div>
-        </div>
-      </div>
-
-      <div class="mt-16 pt-8 border-t border-slate-300 text-center break-inside-avoid">
-        <div class="inline-block pt-1 px-12">
-          <p class="font-bold text-slate-900">Dr(a). ${doctorName}</p>
-          <p class="text-xs text-slate-500">${doctorCrm}</p>
-        </div>
-      </div>
-      <script>window.onload = () => window.print();</script>
+      <script>
+        (function() {
+          var printed = false;
+          function triggerPrint() {
+            if (printed) return;
+            printed = true;
+            try { window.focus(); } catch (e) {}
+            try { window.print(); } catch (e) {}
+          }
+          if (document.readyState === 'complete') {
+            triggerPrint();
+          } else {
+            window.addEventListener('load', triggerPrint);
+            setTimeout(triggerPrint, 600);
+          }
+        })();
+      </script>
     </body>
     </html>
   `;
+  printWindow.document.open();
   printWindow.document.write(html);
   printWindow.document.close();
+  printWindow.focus();
+  return true;
 }
 
 export function printMedicalDocument(doc: MedicalDocument, patient: Patient, doctor: User) {

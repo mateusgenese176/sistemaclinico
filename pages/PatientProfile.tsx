@@ -8,7 +8,7 @@ import { useDialog } from '../components/Dialog';
 import RichTextEditor from '../components/RichTextEditor';
 import PatientEditModal from '../components/PatientEditModal';
 import QuickDocumentModal from '../components/QuickDocumentModal';
-import { printMedicalDocument, HEADER_LOGO_URL } from '../utils/printDocument';
+import { printMedicalDocument, printAnamnesisDocument, HEADER_LOGO_URL } from '../utils/printDocument';
 
 export default function PatientProfile() {
   const { id } = useParams();
@@ -268,116 +268,10 @@ export default function PatientProfile() {
 
   const handlePrint = (anamnesis: Anamnesis) => {
     if (!patient) return;
-    const printWindow = window.open('', '_blank', 'width=900,height=800');
-    if (!printWindow) {
+    const opened = printAnamnesisDocument(anamnesis, patient);
+    if (!opened) {
       dialog.alert("Bloqueio de Popup", "Por favor, permita popups para imprimir o documento.");
-      return;
     }
-
-    const docDate = new Date(anamnesis.created_at).toLocaleDateString();
-    const docTime = new Date(anamnesis.created_at).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'});
-    const patientDob = formatSafeDate(patient.dob);
-
-    const htmlContent = `
-      <!DOCTYPE html>
-      <html lang="pt-BR">
-      <head>
-        <meta charset="UTF-8">
-        <title>Prontuário - ${patient.name}</title>
-        <script src="https://cdn.tailwindcss.com"></script>
-        <link href="https://fonts.googleapis.com/css2?family=Inter:wght@300;400;500;600;700&display=swap" rel="stylesheet">
-        <style>
-          body { font-family: 'Inter', sans-serif; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
-          @page { size: A4; margin: 1.5cm; }
-          .break-inside-avoid { page-break-inside: avoid; }
-        </style>
-      </head>
-      <body class="bg-white text-slate-900 p-8 max-w-4xl mx-auto">
-        <div class="border-b-2 border-slate-900 pb-6 mb-8 flex justify-between items-end">
-          <div>
-              <div class="flex items-center gap-3 mb-2">
-                 <img src="${LOGO_URL}" alt="Genesis" class="h-12 w-auto object-contain" />
-                 <h1 class="text-3xl font-bold tracking-tight text-slate-900">GENESIS MEDICAL</h1>
-              </div>
-              <p class="text-xs text-slate-500 uppercase tracking-widest pl-1">Relatório de Atendimento Clínico</p>
-          </div>
-          <div class="text-right">
-              <p class="text-sm font-medium text-slate-600">Data: <span class="font-bold text-slate-900">${docDate}</span></p>
-              <p class="text-sm font-medium text-slate-600">Hora: <span class="font-bold text-slate-900">${docTime}</span></p>
-          </div>
-        </div>
-        <div class="bg-slate-50 p-6 rounded-xl border border-slate-200 mb-8 grid grid-cols-2 gap-y-4 gap-x-8 text-sm break-inside-avoid shadow-sm">
-          <div>
-            <span class="block text-[10px] font-bold text-slate-500 uppercase mb-1 tracking-wider">Paciente</span>
-            <span class="text-lg font-bold text-slate-900 block">${patient.name}</span>
-          </div>
-          <div>
-            <span class="block text-[10px] font-bold text-slate-500 uppercase mb-1 tracking-wider">CPF</span>
-            <span class="text-base text-slate-800 font-mono">${patient.cpf || 'Não informado'}</span>
-          </div>
-          <div>
-            <span class="block text-[10px] font-bold text-slate-500 uppercase mb-1 tracking-wider">Data de Nascimento</span>
-            <span class="text-base text-slate-800">${patientDob}</span>
-          </div>
-          <div>
-            <span class="block text-[10px] font-bold text-slate-500 uppercase mb-1 tracking-wider">Médico Responsável</span>
-            <span class="text-base text-slate-800 font-medium">Dr. ${anamnesis.doctor?.name}</span>
-          </div>
-        </div>
-        <div class="space-y-8">
-          <div class="break-inside-avoid">
-             <div class="flex items-center gap-2 border-b border-indigo-200 pb-2 mb-3">
-               <span class="bg-indigo-900 text-white w-6 h-6 flex items-center justify-center rounded text-xs font-bold">S</span> 
-               <h3 class="text-base font-bold text-indigo-900 uppercase">Subjetivo</h3>
-             </div>
-             <div class="text-sm leading-relaxed text-justify text-slate-700 pl-2">
-               ${anamnesis.soap.s}
-             </div>
-          </div>
-          <div class="break-inside-avoid">
-             <div class="flex items-center gap-2 border-b border-emerald-200 pb-2 mb-3">
-               <span class="bg-emerald-900 text-white w-6 h-6 flex items-center justify-center rounded text-xs font-bold">O</span> 
-               <h3 class="text-base font-bold text-emerald-900 uppercase">Objetivo</h3>
-             </div>
-             <div class="text-sm leading-relaxed text-justify text-slate-700 pl-2">
-               ${anamnesis.soap.o}
-             </div>
-          </div>
-          <div class="break-inside-avoid">
-             <div class="flex items-center gap-2 border-b border-amber-200 pb-2 mb-3">
-               <span class="bg-amber-900 text-white w-6 h-6 flex items-center justify-center rounded text-xs font-bold">A</span> 
-               <h3 class="text-base font-bold text-amber-900 uppercase">Avaliação</h3>
-             </div>
-             <div class="text-sm leading-relaxed text-justify text-slate-700 pl-2">
-               ${anamnesis.soap.a}
-             </div>
-          </div>
-          <div class="break-inside-avoid">
-             <div class="flex items-center gap-2 border-b border-blue-200 pb-2 mb-3">
-               <span class="bg-blue-900 text-white w-6 h-6 flex items-center justify-center rounded text-xs font-bold">P</span> 
-               <h3 class="text-base font-bold text-blue-900 uppercase">Plano</h3>
-             </div>
-             <div class="text-sm leading-relaxed text-justify text-slate-700 pl-2">
-               ${anamnesis.soap.p}
-             </div>
-          </div>
-        </div>
-        <div class="mt-24 pt-8 text-center break-inside-avoid">
-            <div class="inline-block px-12 border-t border-slate-400 min-w-[300px]">
-              <p class="font-bold text-slate-900 mt-2 text-lg">Dr. ${anamnesis.doctor?.name}</p>
-              <p class="text-sm text-slate-600">CRM: ${anamnesis.doctor?.crm || '___________'}</p>
-            </div>
-            <p class="text-[10px] text-slate-400 mt-8 italic">Documento gerado eletronicamente pelo sistema Genesis Medical em ${new Date().toLocaleDateString()} às ${new Date().toLocaleTimeString()}.</p>
-        </div>
-        <script>
-          window.onload = function() { setTimeout(function() { window.print(); }, 500); }
-        </script>
-      </body>
-      </html>
-    `;
-    printWindow.document.open();
-    printWindow.document.write(htmlContent);
-    printWindow.document.close();
   };
 
   const calculateAge = (dob: string) => {
