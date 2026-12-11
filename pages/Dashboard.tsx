@@ -5,6 +5,7 @@ import { api } from '../supabaseClient';
 import { Appointment, UserRole } from '../types';
 import { Calendar, Users, Clock, ArrowRight, Activity } from 'lucide-react';
 import { useNavigate } from 'react-router-dom';
+import { useCachedLogo } from '../utils/logoCache';
 
 export default function Dashboard() {
   const { user } = useAuth();
@@ -12,7 +13,7 @@ export default function Dashboard() {
   const [appointments, setAppointments] = useState<Appointment[]>([]);
   const [loading, setLoading] = useState(true);
 
-  const LOGO_URL = "https://i.ibb.co/n8rLsXSJ/upscalemedia-transformed-1.png";
+  const { src: logoSrc, onError: handleLogoError } = useCachedLogo();
 
   useEffect(() => {
     const fetchToday = async () => {
@@ -70,7 +71,7 @@ export default function Dashboard() {
       {/* Welcome Banner */}
       <div className="bg-gradient-to-r from-slate-800 to-slate-900 rounded-2xl p-8 text-white shadow-lg relative overflow-hidden">
         <div className="absolute top-1/2 right-10 transform -translate-y-1/2 opacity-10">
-          <img src={LOGO_URL} alt="Logo" className="w-64 h-auto brightness-0 invert" />
+          <img src={logoSrc} onError={handleLogoError} alt="Logo" className="w-64 h-auto brightness-0 invert" />
         </div>
         <div className="relative z-10">
           <h1 className="text-3xl font-bold mb-2">Olá, {user?.name}</h1>

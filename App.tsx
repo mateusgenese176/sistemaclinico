@@ -14,6 +14,7 @@ import Dashboard from './pages/Dashboard';
 import FinancialDashboard from './pages/FinancialDashboard';
 import AnamnesisSession from './pages/AnamnesisSession';
 import { DialogProvider } from './components/Dialog';
+import { preloadLogoToCache } from './utils/logoCache';
 
 // Auth Context
 interface AuthContextType {
@@ -33,8 +34,9 @@ export default function App() {
   const [notifications, setNotifications] = useState<Notification[]>([]);
   const [loading, setLoading] = useState(true);
 
-  // Check LocalStorage session on load with Safety Try/Catch
+  // Check LocalStorage session on load with Safety Try/Catch & Preload Logo to Browser Cache
   useEffect(() => {
+    void preloadLogoToCache();
     try {
       const stored = localStorage.getItem('genesis_user');
       // Verify if stored is a valid non-undefined string

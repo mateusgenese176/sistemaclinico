@@ -4,6 +4,7 @@ import { SCHEMA_SQL } from '../supabaseClient';
 import { useAuth } from '../App';
 import { AlertCircle, Terminal } from 'lucide-react';
 import { useDialog } from '../components/Dialog';
+import { useCachedLogo } from '../utils/logoCache';
 
 export default function Login() {
   const [username, setUsername] = useState('');
@@ -13,7 +14,7 @@ export default function Login() {
   const { login } = useAuth();
   const dialog = useDialog();
 
-  const LOGO_URL = "https://i.ibb.co/n8rLsXSJ/upscalemedia-transformed-1.png";
+  const { src: logoSrc, onError: handleLogoError } = useCachedLogo();
 
   const handleLogin = async (e: React.FormEvent) => {
     e.preventDefault();
@@ -34,7 +35,7 @@ export default function Login() {
       <div className="bg-white w-full max-w-md rounded-2xl shadow-2xl overflow-hidden">
         <div className="p-8 pb-6">
           <div className="text-center mb-8">
-            <img src={LOGO_URL} alt="Genesis Medical" className="h-24 w-auto mx-auto mb-4 object-contain" />
+            <img src={logoSrc} onError={handleLogoError} alt="Genesis Medical" className="h-24 w-auto mx-auto mb-4 object-contain" />
             <h1 className="text-4xl font-bold text-slate-900 mb-2">Genesis</h1>
             <p className="text-slate-500">Sistema de Gestão Médica</p>
           </div>

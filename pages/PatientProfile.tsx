@@ -47,9 +47,6 @@ export default function PatientProfile() {
   const [newTags, setNewTags] = useState('');
   const [anthropo, setAnthropo] = useState({ weight: '', height: '', bp_s: '', bp_d: '' });
 
-  const LOGO_URL = "https://i.ibb.co/n8rLsXSJ/upscalemedia-transformed-1.png";
-  const HEADER_LOGO_URL = "https://i.ibb.co/sJR9zQKt/upscalemedia-transformed-1.png";
-
   const USAGE_MODES = [
     'Uso Oral',
     'Uso Tópico',

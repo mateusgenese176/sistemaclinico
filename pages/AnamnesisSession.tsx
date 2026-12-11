@@ -11,6 +11,7 @@ import PatientProfileSidebar from '../components/PatientProfileSidebar';
 import PatientEditModal from '../components/PatientEditModal';
 import { printMedicalDocument, HEADER_LOGO_URL } from '../utils/printDocument';
 import { formatCidChain } from '../data/cid10Data';
+import { useCachedLogo } from '../utils/logoCache';
 
 export default function AnamnesisSession() {
   const { patientId } = useParams();
@@ -58,8 +59,7 @@ export default function AnamnesisSession() {
     }
   };
 
-  const LOGO_URL = "https://i.ibb.co/n8rLsXSJ/upscalemedia-transformed-1.png";
-  const HEADER_LOGO_URL = "https://i.ibb.co/sJR9zQKt/upscalemedia-transformed-1.png";
+  const { src: cachedLogoSrc, onError: handleLogoError } = useCachedLogo();
 
   const USAGE_MODES = [
     'Uso Oral', 'Uso Tópico', 'Uso Endovenoso', 'Uso Intramuscular', 'Uso Subcutâneo',
@@ -255,7 +255,7 @@ export default function AnamnesisSession() {
             
             <div className="p-8 overflow-y-auto bg-white">
               <div className="flex items-center gap-4 mb-8 pb-4 border-b border-slate-100">
-                <img src={HEADER_LOGO_URL} className="h-12 w-auto" />
+                <img src={cachedLogoSrc || HEADER_LOGO_URL} onError={handleLogoError} alt="Logo" className="h-12 w-auto" />
                 <div>
                   <p className="text-xs font-bold text-slate-400 uppercase tracking-widest">
                     {viewingDoc.type === 'prescription' ? 'Receituário Simples' : viewingDoc.type === 'special_prescription' ? 'Receituário de Controle Especial (2 Vias)' : viewingDoc.type === 'referral' ? 'Encaminhamento Médico' : viewingDoc.type === 'report' ? 'Laudo Médico' : 'Solicitação de Exames'}

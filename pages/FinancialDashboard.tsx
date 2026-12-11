@@ -4,6 +4,7 @@ import { Appointment } from '../types';
 import { DollarSign, TrendingUp, Calendar, CreditCard, PieChart, Printer, CheckCircle, Clock, RotateCcw } from 'lucide-react';
 import { useAuth } from '../App';
 import { useDialog } from '../components/Dialog';
+import { getCachedLogoUrl, getAbsoluteLocalLogoUrl, REMOTE_LOGO_URL } from '../utils/logoCache';
 
 export default function FinancialDashboard() {
   const [appointments, setAppointments] = useState<Appointment[]>([]);
@@ -15,8 +16,6 @@ export default function FinancialDashboard() {
   const [loading, setLoading] = useState(true);
   const { user } = useAuth();
   const dialog = useDialog();
-
-  const LOGO_URL = "https://i.ibb.co/n8rLsXSJ/upscalemedia-transformed-1.png";
 
   useEffect(() => {
     loadData();
@@ -130,7 +129,7 @@ export default function FinancialDashboard() {
       <body>
         <div class="header">
            <div style="display:flex; align-items:center; gap: 15px;">
-              <img src="${LOGO_URL}" style="height: 40px;" />
+              <img src="${getCachedLogoUrl()}" onerror="if(!this.dataset.fb){this.dataset.fb='1';this.src='${getAbsoluteLocalLogoUrl()}';}else if(this.dataset.fb==='1'){this.dataset.fb='2';this.src='${REMOTE_LOGO_URL}';}else{this.style.display='none';}" style="height: 40px;" />
               <div>
                   <h1>Extrato Financeiro</h1>
                   <p style="margin: 5px 0 0 0; font-size: 12px; color: #666;">Genesis Medical System</p>
@@ -164,7 +163,23 @@ export default function FinancialDashboard() {
            <p style="font-size: 20px;">Valor Total: <b style="color: #166534;">R$ ${totalRevenue.toFixed(2)}</b></p>
         </div>
 
-        <script>window.onload = () => window.print();</script>
+        <script>
+          (function() {
+            var printed = false;
+            function triggerPrint() {
+              if (printed) return;
+              printed = true;
+              try { window.focus(); } catch (e) {}
+              try { window.print(); } catch (e) {}
+            }
+            if (document.readyState === 'complete') {
+              triggerPrint();
+            } else {
+              window.addEventListener('load', triggerPrint);
+              setTimeout(triggerPrint, 1200);
+            }
+          })();
+        </script>
       </body>
       </html>
     `;

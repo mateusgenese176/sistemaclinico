@@ -1,7 +1,51 @@
 import { MedicalDocument, Patient, User, PrescriptionItem, Anamnesis } from '../types';
 import { formatCidChain } from '../data/cid10Data';
+import { getCachedLogoUrl, getAbsoluteLocalLogoUrl, REMOTE_LOGO_URL } from './logoCache';
 
-export const HEADER_LOGO_URL = "https://i.ibb.co/sJR9zQKt/upscalemedia-transformed-1.png";
+export const HEADER_LOGO_URL = "/assets/logo-genesis.png";
+
+function getPrintImgFallbackAttr(): string {
+  const localUrl = getAbsoluteLocalLogoUrl();
+  return `onerror="if(!this.dataset.fb){this.dataset.fb='1';this.src='${localUrl}';}else if(this.dataset.fb==='1'){this.dataset.fb='2';this.src='${REMOTE_LOGO_URL}';}else{this.style.display='none';}"`;
+}
+
+const PRINT_WAIT_IMAGES_SCRIPT = `
+  <script>
+    (function() {
+      var printed = false;
+      function triggerPrint() {
+        if (printed) return;
+        printed = true;
+        try { window.focus(); } catch (e) {}
+        try { window.print(); } catch (e) {}
+      }
+      function waitForImagesAndPrint() {
+        var imgs = Array.prototype.slice.call(document.images || []);
+        var pending = imgs.filter(function(img) { return !img.complete; });
+        if (pending.length === 0) {
+          triggerPrint();
+          return;
+        }
+        var remaining = pending.length;
+        function onDone() {
+          remaining--;
+          if (remaining <= 0) triggerPrint();
+        }
+        pending.forEach(function(img) {
+          img.addEventListener('load', onDone, { once: true });
+          img.addEventListener('error', onDone, { once: true });
+        });
+        setTimeout(triggerPrint, 1200);
+      }
+      if (document.readyState === 'complete') {
+        waitForImagesAndPrint();
+      } else {
+        window.addEventListener('load', waitForImagesAndPrint);
+        setTimeout(triggerPrint, 1500);
+      }
+    })();
+  </script>
+`;
 
 function formatSoapHtmlForPrint(rawHtml?: string): string {
   if (!rawHtml || !rawHtml.trim()) {
@@ -202,6 +246,8 @@ export function printAnamnesisDocument(anamnesis: Anamnesis, patient: Patient): 
   const oHtml = formatSoapHtmlForPrint(anamnesis.soap?.o);
   const aHtml = formatSoapHtmlForPrint(anamnesis.soap?.a);
   const pHtml = formatSoapHtmlForPrint(anamnesis.soap?.p);
+  const logoSrc = getCachedLogoUrl();
+  const imgFallbackAttr = getPrintImgFallbackAttr();
 
   const html = `
     <!DOCTYPE html>
@@ -479,7 +525,7 @@ export function printAnamnesisDocument(anamnesis: Anamnesis, patient: Patient): 
         <!-- Cabeçalho Compacto: Logotipo à esquerda + Dados do Paciente ao lado + Dados da Consulta logo abaixo -->
         <div class="header-card">
           <div class="header-top">
-            <img src="${HEADER_LOGO_URL}" alt="Logo" class="header-logo" />
+            <img src="${logoSrc}" ${imgFallbackAttr} alt="Logo" class="header-logo" />
             <div class="header-divider"></div>
             <div class="patient-info">
               <div class="patient-name-row">
@@ -557,23 +603,7 @@ export function printAnamnesisDocument(anamnesis: Anamnesis, patient: Patient): 
 
       </div>
 
-      <script>
-        (function() {
-          var printed = false;
-          function triggerPrint() {
-            if (printed) return;
-            printed = true;
-            try { window.focus(); } catch (e) {}
-            try { window.print(); } catch (e) {}
-          }
-          if (document.readyState === 'complete') {
-            triggerPrint();
-          } else {
-            window.addEventListener('load', triggerPrint);
-            setTimeout(triggerPrint, 600);
-          }
-        })();
-      </script>
+      ${PRINT_WAIT_IMAGES_SCRIPT}
     </body>
     </html>
   `;
@@ -588,6 +618,8 @@ export function printMedicalDocument(doc: MedicalDocument, patient: Patient, doc
   const printWindow = window.open('', '_blank', 'width=900,height=800');
   if (!printWindow) return;
 
+  const logoSrc = getCachedLogoUrl();
+  const imgFallbackAttr = getPrintImgFallbackAttr();
   const docDate = new Date(doc.created_at || Date.now()).toLocaleDateString('pt-BR');
   
   const calculateAge = (dob?: string) => {
@@ -898,9 +930,9 @@ export function printMedicalDocument(doc: MedicalDocument, patient: Patient, doc
       </style>
     </head>
     <body>
-      <img src="${HEADER_LOGO_URL}" class="watermark" />
+      <img src="${logoSrc}" ${imgFallbackAttr} class="watermark" />
       <div class="header-fixed">
-         <img src="${HEADER_LOGO_URL}" class="h-20 w-auto object-contain" />
+         <img src="${logoSrc}" ${imgFallbackAttr} class="h-20 w-auto object-contain" />
          <div>
             <h1 class="text-xl font-bold text-slate-900 uppercase tracking-widest">${title}</h1>
             <p class="text-sm text-slate-600">Paciente: <b class="text-slate-900 uppercase">${patient.name}</b></p>
@@ -921,7 +953,7 @@ export function printMedicalDocument(doc: MedicalDocument, patient: Patient, doc
             </div>
          </div>
       </div>
-      <script>window.onload = () => window.print();</script>
+      ${PRINT_WAIT_IMAGES_SCRIPT}
     </body>
     </html>
   `;

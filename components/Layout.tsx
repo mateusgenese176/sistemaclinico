@@ -9,6 +9,7 @@ import ChatWidget from './Chat';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../supabaseClient';
 import { UserRole } from '../types';
+import { useCachedLogo } from '../utils/logoCache';
 
 export default function Layout({ children }: { children?: React.ReactNode }) {
   const { user, logout, notifications, setNotifications } = useAuth();
@@ -18,7 +19,7 @@ export default function Layout({ children }: { children?: React.ReactNode }) {
   const location = useLocation();
   const navigate = useNavigate();
 
-  const LOGO_URL = "https://i.ibb.co/n8rLsXSJ/upscalemedia-transformed-1.png";
+  const { src: logoSrc, onError: handleLogoError } = useCachedLogo();
 
   const navItems = [
     { icon: Home, label: 'Dashboard', path: '/dashboard' },
@@ -69,14 +70,14 @@ export default function Layout({ children }: { children?: React.ReactNode }) {
             {!collapsed && (
               <div>
                 <div className="flex items-center gap-2 mb-1">
-                  <img src={LOGO_URL} alt="Genesis Logo" className="h-10 w-auto brightness-0 invert" />
+                  <img src={logoSrc} onError={handleLogoError} alt="Genesis Logo" className="h-10 w-auto brightness-0 invert" />
                   <h1 className="text-2xl font-bold tracking-tight text-white">Genesis</h1>
                 </div>
                 <p className="text-xs text-slate-400 pl-1"></p>
               </div>
             )}
              {collapsed && (
-               <img src={LOGO_URL} alt="Genesis Logo" className="h-8 w-auto brightness-0 invert" />
+               <img src={logoSrc} onError={handleLogoError} alt="Genesis Logo" className="h-8 w-auto brightness-0 invert" />
              )}
 
             {/* Desktop Collapse Toggle */}
@@ -148,7 +149,7 @@ export default function Layout({ children }: { children?: React.ReactNode }) {
             <Menu size={24} />
           </button>
           <div className="flex items-center gap-2">
-            <img src={LOGO_URL} alt="Genesis" className="h-6 w-auto" />
+            <img src={logoSrc} onError={handleLogoError} alt="Genesis" className="h-6 w-auto" />
             <span className="font-bold text-slate-900 text-lg">Genesis</span>
           </div>
           <div className="w-6"></div> 
