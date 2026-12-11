@@ -95,10 +95,12 @@ export interface MedicalDocument {
   id: string;
   patient_id: string;
   doctor_id: string;
-  type: 'prescription' | 'special_prescription' | 'referral' | 'exam'; // Receituário Simples, Receita Especial, Encaminhamento ou Exame
+  type: 'prescription' | 'special_prescription' | 'referral' | 'report' | 'exam'; // Receituário Simples, Receita Especial, Encaminhamento, Laudo ou Exame
   content: {
     items?: PrescriptionItem[]; // Para receituário
-    text?: string; // Para encaminhamento (HTML Rich Text)
+    text?: string; // Para encaminhamento ou laudo (HTML Rich Text)
+    cids?: string[]; // Para laudo (tags CID-10)
+    cidSeparators?: string[]; // Separadores escolhidos após cada CID (ex: ',', ';', '.', '(', ')', '+')
     examCategory?: 'laboratorial' | 'imagem'; // Para exames
     selectedExams?: string[]; // Lista de exames selecionados
     customExams?: string; // Outros exames digitados manualmente

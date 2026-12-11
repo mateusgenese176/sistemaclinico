@@ -10,6 +10,7 @@ import QuickDocumentModal from '../components/QuickDocumentModal';
 import PatientProfileSidebar from '../components/PatientProfileSidebar';
 import PatientEditModal from '../components/PatientEditModal';
 import { printMedicalDocument, HEADER_LOGO_URL } from '../utils/printDocument';
+import { formatCidChain } from '../data/cid10Data';
 
 export default function AnamnesisSession() {
   const { patientId } = useParams();
@@ -34,7 +35,7 @@ export default function AnamnesisSession() {
   // --- DOCUMENTOS RÁPIDOS STATE ---
   const [documents, setDocuments] = useState<MedicalDocument[]>([]);
   const [showDocModal, setShowDocModal] = useState(false);
-  const [initialDocType, setInitialDocType] = useState<'prescription' | 'referral' | 'exam'>('prescription');
+  const [initialDocType, setInitialDocType] = useState<'prescription' | 'special_prescription' | 'referral' | 'report' | 'exam'>('prescription');
   const [selectedDocForCopy, setSelectedDocForCopy] = useState<MedicalDocument | null>(null);
   const [viewingDoc, setViewingDoc] = useState<MedicalDocument | null>(null);
   const [loadingDeleteDoc, setLoadingDeleteDoc] = useState<string | null>(null);
@@ -245,7 +246,7 @@ export default function AnamnesisSession() {
             <div className="p-4 border-b border-slate-100 flex justify-between items-center bg-slate-50">
               <h3 className="font-bold text-slate-800 flex items-center gap-2">
                 <Eye size={18} className="text-blue-600" />
-                Visualizar {viewingDoc.type === 'prescription' ? 'Receita Simples' : viewingDoc.type === 'special_prescription' ? 'Receita Especial' : viewingDoc.type === 'referral' ? 'Encaminhamento' : 'Solicitação de Exames'}
+                Visualizar {viewingDoc.type === 'prescription' ? 'Receita Simples' : viewingDoc.type === 'special_prescription' ? 'Receita Especial' : viewingDoc.type === 'referral' ? 'Encaminhamento' : viewingDoc.type === 'report' ? 'Laudo Médico' : 'Solicitação de Exames'}
               </h3>
               <button onClick={() => setViewingDoc(null)} className="p-1 hover:bg-slate-200 rounded-full transition-colors">
                 <X size={20} className="text-slate-500" />
@@ -257,7 +258,7 @@ export default function AnamnesisSession() {
                 <img src={HEADER_LOGO_URL} className="h-12 w-auto" />
                 <div>
                   <p className="text-xs font-bold text-slate-400 uppercase tracking-widest">
-                    {viewingDoc.type === 'prescription' ? 'Receituário Simples' : viewingDoc.type === 'special_prescription' ? 'Receituário de Controle Especial (2 Vias)' : viewingDoc.type === 'referral' ? 'Encaminhamento Médico' : 'Solicitação de Exames'}
+                    {viewingDoc.type === 'prescription' ? 'Receituário Simples' : viewingDoc.type === 'special_prescription' ? 'Receituário de Controle Especial (2 Vias)' : viewingDoc.type === 'referral' ? 'Encaminhamento Médico' : viewingDoc.type === 'report' ? 'Laudo Médico' : 'Solicitação de Exames'}
                   </p>
                   <p className="text-sm font-medium text-slate-600">Data: {new Date(viewingDoc.created_at).toLocaleDateString()}</p>
                 </div>
@@ -291,10 +292,17 @@ export default function AnamnesisSession() {
               ) : viewingDoc.type === 'exam' ? (
                 <div className="space-y-4">
                   <p className="text-xs font-bold text-slate-500 uppercase">
-                    Categoria: {viewingDoc.content.examCategory === 'image' ? 'Exames de Imagem' : 'Exames Laboratoriais'}
+                    Categoria: {viewingDoc.content.examCategory === 'imagem' ? 'Exames de Imagem' : 'Exames Laboratoriais'}
                   </p>
                   <div className="space-y-2">
-                    {[...(viewingDoc.content.selectedExams || []), ...(viewingDoc.content.customExams || [])].map((ex, i) => (
+                    {[
+                      ...(viewingDoc.content.selectedExams || []),
+                      ...(typeof viewingDoc.content.customExams === 'string'
+                        ? viewingDoc.content.customExams.split(',').map(s => s.trim()).filter(Boolean)
+                        : Array.isArray(viewingDoc.content.customExams)
+                          ? viewingDoc.content.customExams
+                          : [])
+                    ].map((ex, i) => (
                       <div key={i} className="p-2.5 bg-slate-50 border border-slate-200 rounded-lg text-sm text-slate-800 font-medium">
                         {i + 1}. {ex}
                       </div>
@@ -308,10 +316,20 @@ export default function AnamnesisSession() {
                   )}
                 </div>
               ) : (
-                <div 
-                  className="prose prose-slate max-w-none text-slate-800 leading-relaxed"
-                  dangerouslySetInnerHTML={{ __html: viewingDoc.content.text || '' }}
-                />
+                <div className="space-y-6">
+                  <div 
+                    className="text-slate-800 text-sm leading-relaxed whitespace-pre-wrap [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5"
+                    dangerouslySetInnerHTML={{ __html: viewingDoc.content.text || '' }}
+                  />
+                  {viewingDoc.type === 'report' && viewingDoc.content.cids && viewingDoc.content.cids.length > 0 && (
+                    <div className="pt-4 border-t border-slate-200">
+                      <p className="text-xs font-bold text-blue-900 uppercase tracking-wider mb-1">CID-10</p>
+                      <p className="text-sm font-semibold text-slate-900">
+                        {formatCidChain(viewingDoc.content.cids, viewingDoc.content.cidSeparators)}
+                      </p>
+                    </div>
+                  )}
+                </div>
               )}
 
               <div className="mt-12 pt-8 border-t border-slate-100 text-center">
@@ -500,6 +518,12 @@ export default function AnamnesisSession() {
                      <PlusCircle size={14} /> Novo Encaminhamento
                    </button>
                    <button 
+                     onClick={() => { setSelectedDocForCopy(null); setInitialDocType('report'); setShowDocModal(true); }}
+                     className="text-xs bg-white border border-slate-300 hover:border-sky-500 hover:text-sky-700 px-3 py-2 rounded-lg font-medium transition-colors flex items-center gap-1 shadow-sm"
+                   >
+                     <PlusCircle size={14} /> Novo Laudo
+                   </button>
+                   <button 
                      onClick={() => { setSelectedDocForCopy(null); setInitialDocType('exam'); setShowDocModal(true); }}
                      onContextMenu={(e) => {
                        e.preventDefault();
@@ -524,12 +548,18 @@ export default function AnamnesisSession() {
                {documents.filter(d => new Date(d.created_at).toDateString() === new Date().toDateString()).map(doc => (
                  <div key={doc.id} className="bg-white border border-slate-200 rounded-lg p-3 flex justify-between items-center shadow-sm">
                     <div className="flex items-center gap-3">
-                       <div className={`p-2 rounded ${doc.type === 'prescription' ? 'bg-indigo-50 text-indigo-700' : doc.type === 'referral' ? 'bg-emerald-50 text-emerald-700' : 'bg-amber-50 text-amber-700'}`}>
+                       <div className={`p-2 rounded ${
+                         doc.type === 'prescription' ? 'bg-indigo-50 text-indigo-700' :
+                         doc.type === 'special_prescription' ? 'bg-purple-50 text-purple-700' :
+                         doc.type === 'referral' ? 'bg-emerald-50 text-emerald-700' :
+                         doc.type === 'report' ? 'bg-sky-50 text-sky-700' :
+                         'bg-amber-50 text-amber-700'
+                       }`}>
                           <ScrollText size={16} />
                        </div>
                        <div>
-                          <p className="text-sm font-bold text-slate-800 capitalize">
-                            {doc.type === 'prescription' ? 'Receita' : doc.type === 'referral' ? 'Encaminhamento' : 'Exames Solicitados'}
+                          <p className="text-sm font-bold text-slate-800">
+                            {doc.type === 'prescription' ? 'Receita' : doc.type === 'special_prescription' ? 'Receita Especial' : doc.type === 'referral' ? 'Encaminhamento' : doc.type === 'report' ? 'Laudo Médico' : 'Exames Solicitados'}
                           </p>
                           <p className="text-[10px] text-slate-400">{new Date(doc.created_at).toLocaleTimeString([], {hour: '2-digit', minute:'2-digit'})}</p>
                        </div>

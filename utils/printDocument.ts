@@ -1,4 +1,5 @@
 import { MedicalDocument, Patient, User, PrescriptionItem, Anamnesis } from '../types';
+import { formatCidChain } from '../data/cid10Data';
 
 export const HEADER_LOGO_URL = "https://i.ibb.co/sJR9zQKt/upscalemedia-transformed-1.png";
 
@@ -787,7 +788,39 @@ export function printMedicalDocument(doc: MedicalDocument, patient: Patient, doc
 
   } else if (doc.type === 'referral') {
     title = 'Encaminhamento';
-    contentHtml = `<div class="prose max-w-none text-justify leading-relaxed whitespace-pre-wrap text-base font-medium text-slate-800">${doc.content.text || ''}</div>`;
+    const rawBody = doc.content.text || '';
+    const formattedBody = formatSoapHtmlForPrint(rawBody);
+    contentHtml = `<div class="rich-doc-body">${formattedBody}</div>`;
+
+  } else if (doc.type === 'report') {
+    title = 'Laudo Médico';
+    const rawBody = doc.content.text || '';
+    const hasBodyText = rawBody.replace(/<[^>]*>/g, ' ').replace(/&nbsp;/gi, ' ').trim().length > 0;
+    const formattedBody = hasBodyText ? formatSoapHtmlForPrint(rawBody) : '';
+    const formattedCids =
+      doc.content.cids && doc.content.cids.length > 0
+        ? formatCidChain(doc.content.cids, doc.content.cidSeparators)
+        : '';
+
+    contentHtml = `
+      <div>
+        ${formattedBody ? `<div class="rich-doc-body">${formattedBody}</div>` : ''}
+        ${
+          formattedCids
+            ? `
+          <div style="margin-top: 24px; padding: 12px 16px; background-color: #f8fafc; border-left: 4px solid #1e3a8a; border-radius: 6px; page-break-inside: avoid;">
+            <span style="display: block; font-size: 11px; font-weight: 800; text-transform: uppercase; letter-spacing: 0.06em; color: #1e3a8a; margin-bottom: 4px;">
+              CID-10
+            </span>
+            <p style="font-size: 13.5px; font-weight: 600; color: #0f172a; line-height: 1.5; margin: 0;">
+              ${formattedCids}
+            </p>
+          </div>
+        `
+            : ''
+        }
+      </div>
+    `;
 
   } else if (doc.type === 'exam') {
     const isLab = doc.content.examCategory !== 'imagem';
@@ -853,6 +886,15 @@ export function printMedicalDocument(doc: MedicalDocument, patient: Patient, doc
          .footer-fixed { position: fixed; bottom: 0; left: 0; right: 0; height: 2.5cm; background: white; z-index: 10; text-align: center; font-size: 10px; color: #1e3a8a; font-weight: bold; padding: 0.5cm 2cm 1cm 2cm; display: flex; flex-direction: column; justify-content: flex-end; }
          .content-wrap { padding-top: 4cm; padding-bottom: 3cm; padding-left: 2cm; padding-right: 2cm; position: relative; z-index: 5; display: flex; flex-direction: column; min-height: 25cm; }
          .signature-box { margin-top: auto; padding-top: 2cm; display: flex; justify-content: center; page-break-inside: avoid; }
+         .rich-doc-body { font-size: 14px; line-height: 1.65; color: #1e293b; }
+         .rich-doc-body .soap-p { margin: 0 0 4px 0; break-inside: avoid; page-break-inside: avoid; }
+         .rich-doc-body .soap-spacer { height: 10px; }
+         .rich-doc-body ul { list-style-type: disc; padding-left: 1.5rem; margin: 6px 0; }
+         .rich-doc-body ol { list-style-type: decimal; padding-left: 1.5rem; margin: 6px 0; }
+         .rich-doc-body li { margin-bottom: 3px; }
+         .rich-doc-body b, .rich-doc-body strong { font-weight: 700; }
+         .rich-doc-body i, .rich-doc-body em { font-style: italic; }
+         .rich-doc-body u { text-decoration: underline; }
       </style>
     </head>
     <body>

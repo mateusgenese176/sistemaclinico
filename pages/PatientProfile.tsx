@@ -9,6 +9,7 @@ import RichTextEditor from '../components/RichTextEditor';
 import PatientEditModal from '../components/PatientEditModal';
 import QuickDocumentModal from '../components/QuickDocumentModal';
 import { printMedicalDocument, printAnamnesisDocument, HEADER_LOGO_URL } from '../utils/printDocument';
+import { formatCidChain } from '../data/cid10Data';
 
 export default function PatientProfile() {
   const { id } = useParams();
@@ -28,7 +29,7 @@ export default function PatientProfile() {
 
   // Document Modal State
   const [showDocModal, setShowDocModal] = useState<boolean>(false);
-  const [initialDocType, setInitialDocType] = useState<'prescription' | 'special_prescription' | 'referral' | 'exam'>('prescription');
+  const [initialDocType, setInitialDocType] = useState<'prescription' | 'special_prescription' | 'referral' | 'report' | 'exam'>('prescription');
   const [selectedDocForCopy, setSelectedDocForCopy] = useState<MedicalDocument | null>(null);
   
   // Prescription State
@@ -312,12 +313,12 @@ export default function PatientProfile() {
            <div className="bg-white rounded-2xl shadow-2xl w-full max-w-2xl max-h-[90vh] flex flex-col animate-scale-in">
               <div className="p-4 border-b border-slate-100 flex justify-between items-center bg-slate-50 rounded-t-2xl">
                  <h3 className="font-bold text-slate-800">
-                    Visualizar {viewingDoc.type === 'prescription' ? 'Receita' : viewingDoc.type === 'referral' ? 'Encaminhamento' : 'Exames Solicitados'}
+                    Visualizar {viewingDoc.type === 'prescription' ? 'Receita' : viewingDoc.type === 'special_prescription' ? 'Receita Especial' : viewingDoc.type === 'referral' ? 'Encaminhamento' : viewingDoc.type === 'report' ? 'Laudo Médico' : 'Exames Solicitados'}
                  </h3>
                  <button onClick={() => setViewingDoc(null)}><X size={20} className="text-slate-400 hover:text-red-500"/></button>
               </div>
               <div className="p-8 flex-1 overflow-y-auto">
-                 {viewingDoc.type === 'prescription' ? (
+                 {(viewingDoc.type === 'prescription' || viewingDoc.type === 'special_prescription') ? (
                     <div className="space-y-6">
                        {viewingDoc.content.items?.map((item: any, idx: number) => (
                           <div key={idx} className="border-b border-slate-100 pb-4 last:border-0">
@@ -330,22 +331,39 @@ export default function PatientProfile() {
                           </div>
                        ))}
                     </div>
-                 ) : viewingDoc.type === 'referral' ? (
-                    <div 
-                       className="prose prose-sm max-w-none text-slate-700 leading-relaxed"
-                       dangerouslySetInnerHTML={{ __html: viewingDoc.content.text || '' }}
-                    />
+                 ) : (viewingDoc.type === 'referral' || viewingDoc.type === 'report') ? (
+                    <div className="space-y-6">
+                       <div 
+                          className="text-slate-700 text-sm leading-relaxed whitespace-pre-wrap [&_ul]:list-disc [&_ul]:pl-5 [&_ol]:list-decimal [&_ol]:pl-5"
+                          dangerouslySetInnerHTML={{ __html: viewingDoc.content.text || '' }}
+                       />
+                       {viewingDoc.type === 'report' && viewingDoc.content.cids && viewingDoc.content.cids.length > 0 && (
+                          <div className="pt-4 border-t border-slate-200">
+                             <p className="text-xs font-bold text-blue-900 uppercase tracking-wider mb-1">CID-10</p>
+                             <p className="text-sm font-semibold text-slate-900">
+                                {formatCidChain(viewingDoc.content.cids, viewingDoc.content.cidSeparators)}
+                             </p>
+                          </div>
+                       )}
+                    </div>
                  ) : (
                     <div className="space-y-4">
                        <div className="bg-slate-50 p-3 rounded-lg border border-slate-200">
                           <p className="text-xs font-bold text-slate-500 uppercase">Categoria</p>
-                          <p className="font-semibold text-slate-800">{viewingDoc.content.examCategory === 'image' ? 'Exames de Imagem' : 'Exames Laboratoriais'}</p>
+                          <p className="font-semibold text-slate-800">{viewingDoc.content.examCategory === 'imagem' ? 'Exames de Imagem' : 'Exames Laboratoriais'}</p>
                        </div>
                        
                        <div>
                           <p className="text-xs font-bold text-slate-500 uppercase mb-2">Exames Solicitados</p>
                           <div className="flex flex-wrap gap-2">
-                             {[...(viewingDoc.content.selectedExams || []), ...(viewingDoc.content.customExams || [])].map((ex: string, i: number) => (
+                             {[
+                                ...(viewingDoc.content.selectedExams || []),
+                                ...(typeof viewingDoc.content.customExams === 'string'
+                                   ? viewingDoc.content.customExams.split(',').map((s: string) => s.trim()).filter(Boolean)
+                                   : Array.isArray(viewingDoc.content.customExams)
+                                     ? viewingDoc.content.customExams
+                                     : [])
+                             ].map((ex: string, i: number) => (
                                 <span key={i} className="bg-blue-50 text-blue-900 border border-blue-200 px-3 py-1.5 rounded-lg text-sm font-medium">
                                    {ex}
                                 </span>
@@ -353,10 +371,10 @@ export default function PatientProfile() {
                           </div>
                        </div>
 
-                       {viewingDoc.content.notes && (
+                       {(viewingDoc.content as any).notes && (
                           <div className="bg-amber-50/60 p-3 rounded-lg border border-amber-200 mt-4">
                              <p className="text-xs font-bold text-amber-900 uppercase mb-1">Observações Clínicas / Indicação</p>
-                             <p className="text-sm text-slate-700 whitespace-pre-wrap">{viewingDoc.content.notes}</p>
+                             <p className="text-sm text-slate-700 whitespace-pre-wrap">{(viewingDoc.content as any).notes}</p>
                           </div>
                        )}
                     </div>
@@ -798,7 +816,7 @@ export default function PatientProfile() {
 
                     {activeTab === 'documents' && (
                       <div className="space-y-6">
-                        <div className="grid grid-cols-2 lg:grid-cols-4 gap-3">
+                        <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-5 gap-3">
                            <button 
                               onClick={() => {
                                  setSelectedDocForCopy(null);
@@ -832,6 +850,16 @@ export default function PatientProfile() {
                            <button 
                               onClick={() => {
                                  setSelectedDocForCopy(null);
+                                 setInitialDocType('report');
+                                 setShowDocModal(true);
+                              }} 
+                              className="p-3.5 border-2 border-dashed border-sky-200 bg-sky-50/50 hover:bg-sky-50 hover:border-sky-400 rounded-xl text-sky-900 transition-all font-bold text-xs sm:text-sm flex items-center justify-center gap-1.5"
+                           >
+                              <FilePlus size={18} /> Novo Laudo
+                           </button>
+                           <button 
+                              onClick={() => {
+                                 setSelectedDocForCopy(null);
                                  setInitialDocType('exam');
                                  setShowDocModal(true);
                               }} 
@@ -855,13 +883,14 @@ export default function PatientProfile() {
                                     doc.type === 'prescription' ? 'bg-indigo-50 text-indigo-700' : 
                                     doc.type === 'special_prescription' ? 'bg-purple-50 text-purple-700' : 
                                     doc.type === 'referral' ? 'bg-emerald-50 text-emerald-700' : 
+                                    doc.type === 'report' ? 'bg-sky-50 text-sky-700' :
                                     'bg-amber-50 text-amber-700'
                                  }`}>
                                     <ScrollText size={24} />
                                  </div>
                                  <div>
                                     <p className="font-bold text-slate-800 text-base sm:text-lg">
-                                       {doc.type === 'prescription' ? 'Receituário Simples' : doc.type === 'special_prescription' ? 'Receita Especial (Controle Especial)' : doc.type === 'referral' ? 'Encaminhamento' : 'Solicitação de Exames'}
+                                       {doc.type === 'prescription' ? 'Receituário Simples' : doc.type === 'special_prescription' ? 'Receita Especial (Controle Especial)' : doc.type === 'referral' ? 'Encaminhamento' : doc.type === 'report' ? 'Laudo Médico' : 'Solicitação de Exames'}
                                     </p>
                                     <p className="text-xs text-slate-500">Dr. {doc.doctor?.name} • {new Date(doc.created_at).toLocaleDateString()}</p>
                                  </div>

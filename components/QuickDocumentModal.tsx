@@ -21,16 +21,24 @@ import {
 import { 
   X, Plus, PlusCircle, Trash2, ChevronDown, Search, Check, Printer, 
   FileText, Activity, ShieldAlert, BookmarkCheck, Bookmark, Sparkles, 
-  Edit2, CheckCircle2 
+  Edit2, CheckCircle2, ClipboardCheck, Loader 
 } from 'lucide-react';
 import { useDialog } from './Dialog';
+import RichTextEditor from './RichTextEditor';
+import {
+  Cid10Entry,
+  CID_SEPARATOR_OPTIONS,
+  loadCid10Catalog,
+  searchCid10,
+  formatCidChain
+} from '../data/cid10Data';
 
 interface QuickDocumentModalProps {
   isOpen: boolean;
   onClose: () => void;
   patientId: string;
   doctor: User;
-  initialType?: 'prescription' | 'special_prescription' | 'referral' | 'exam';
+  initialType?: 'prescription' | 'special_prescription' | 'referral' | 'report' | 'exam';
   initialDoc?: MedicalDocument | null;
   onSaveSuccess: () => void;
   onPrintAfterSave?: (doc: MedicalDocument) => void;
@@ -41,6 +49,15 @@ const USAGE_MODES = [
   'Uso Intranasal', 'Uso Oftálmico', 'Uso Otológico', 'Uso Retal', 'Uso Vaginal',
   'Uso Inalatório', 'Uso Contínuo', 'Outro'
 ];
+
+function isRichTextEmpty(html: string): boolean {
+  if (!html) return true;
+  const plain = html
+    .replace(/<[^>]*>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .trim();
+  return plain.length === 0;
+}
 
 export default function QuickDocumentModal({
   isOpen,
@@ -53,7 +70,7 @@ export default function QuickDocumentModal({
   onPrintAfterSave
 }: QuickDocumentModalProps) {
   const dialog = useDialog();
-  const [docType, setDocType] = useState<'prescription' | 'special_prescription' | 'referral' | 'exam'>(initialType);
+  const [docType, setDocType] = useState<'prescription' | 'special_prescription' | 'referral' | 'report' | 'exam'>(initialType);
   const [loading, setLoading] = useState(false);
 
   // Receituário State
@@ -63,6 +80,17 @@ export default function QuickDocumentModal({
 
   // Encaminhamento State
   const [referralText, setReferralText] = useState('');
+
+  // Laudo State
+  const [reportText, setReportText] = useState('');
+  const [selectedCids, setSelectedCids] = useState<string[]>([]);
+  const [cidSeparators, setCidSeparators] = useState<string[]>([]);
+  const [cidSearch, setCidSearch] = useState('');
+  const [cidCatalog, setCidCatalog] = useState<Cid10Entry[]>([]);
+  const [cidCatalogLoading, setCidCatalogLoading] = useState(false);
+  const [showCidDropdown, setShowCidDropdown] = useState(false);
+  const [activeSeparatorIndex, setActiveSeparatorIndex] = useState<number | null>(null);
+  const cidDropdownRef = useRef<HTMLDivElement>(null);
 
   // Exame State
   const [examCategory, setExamCategory] = useState<'laboratorial' | 'imagem'>('laboratorial');
@@ -100,6 +128,17 @@ export default function QuickDocumentModal({
   const routineDropdownRef = useRef<HTMLDivElement>(null);
   const lastContextMenuClick = useRef<{ time: number } | null>(null);
 
+  // Load CID-10 catalog when Laudo tab is active
+  useEffect(() => {
+    if (isOpen && docType === 'report' && cidCatalog.length === 0 && !cidCatalogLoading) {
+      setCidCatalogLoading(true);
+      loadCid10Catalog()
+        .then(entries => setCidCatalog(entries))
+        .catch(err => console.error('Erro ao carregar lista CID-10:', err))
+        .finally(() => setCidCatalogLoading(false));
+    }
+  }, [isOpen, docType, cidCatalog.length, cidCatalogLoading]);
+
   // Initialize or Reset
   useEffect(() => {
     if (isOpen) {
@@ -125,6 +164,17 @@ export default function QuickDocumentModal({
         setPrescriptionItems(initialDoc.content.items || [{ medication: '', quantity: '', dosage: '', usageMode: 'Uso Oral' }]);
       } else if (initialDoc.type === 'referral') {
         setReferralText(initialDoc.content.text || '');
+      } else if (initialDoc.type === 'report') {
+        setReportText(initialDoc.content.text || '');
+        const initCids = initialDoc.content.cids || [];
+        setSelectedCids(initCids);
+        setCidSeparators(
+          initialDoc.content.cidSeparators && initialDoc.content.cidSeparators.length === initCids.length
+            ? initialDoc.content.cidSeparators
+            : initCids.map((_, i) => (i < initCids.length - 1 ? ',' : ''))
+        );
+        setCidSearch('');
+        setActiveSeparatorIndex(null);
       } else if (initialDoc.type === 'exam') {
         setExamCategory(initialDoc.content.examCategory || 'laboratorial');
         setSelectedExams(initialDoc.content.selectedExams || []);
@@ -134,6 +184,11 @@ export default function QuickDocumentModal({
       setDocType(initialType);
       setPrescriptionItems([{ medication: '', quantity: '', dosage: '', usageMode: 'Uso Oral' }]);
       setReferralText('');
+      setReportText('');
+      setSelectedCids([]);
+      setCidSeparators([]);
+      setCidSearch('');
+      setActiveSeparatorIndex(null);
       setExamCategory('laboratorial');
       setSelectedExams([]);
       setCustomExams('');
@@ -144,11 +199,18 @@ export default function QuickDocumentModal({
   // Click outside to close dropdown
   useEffect(() => {
     function handleClickOutside(event: MouseEvent) {
-      if (dropdownRef.current && !dropdownRef.current.contains(event.target as Node)) {
+      const target = event.target as HTMLElement;
+      if (dropdownRef.current && !dropdownRef.current.contains(target)) {
         setShowDropdown(false);
       }
-      if (routineDropdownRef.current && !routineDropdownRef.current.contains(event.target as Node)) {
+      if (routineDropdownRef.current && !routineDropdownRef.current.contains(target)) {
         setRoutineExamDropdown(false);
+      }
+      if (cidDropdownRef.current && !cidDropdownRef.current.contains(target)) {
+        setShowCidDropdown(false);
+      }
+      if (!target.closest('.cid-separator-popover-area')) {
+        setActiveSeparatorIndex(null);
       }
     }
     document.addEventListener('mousedown', handleClickOutside);
@@ -156,6 +218,63 @@ export default function QuickDocumentModal({
   }, []);
 
   if (!isOpen) return null;
+
+  // ---------------- CID-10 HANDLERS ----------------
+  const filteredCidMatches = searchCid10(cidCatalog, cidSearch, selectedCids, 60);
+
+  const handleAddCid = (rawCid: string) => {
+    if (!selectedCids.includes(rawCid)) {
+      setSelectedCids(prev => [...prev, rawCid]);
+      setCidSeparators(prev => {
+        const next = [...prev];
+        if (next.length > 0 && next[next.length - 1] === '') {
+          next[next.length - 1] = ',';
+        }
+        next.push('');
+        return next;
+      });
+    }
+    setCidSearch('');
+    setShowCidDropdown(false);
+  };
+
+  const handleRemoveCid = (index: number) => {
+    const wasLast = index === selectedCids.length - 1;
+    setSelectedCids(prev => prev.filter((_, i) => i !== index));
+    setCidSeparators(prev => {
+      const next = prev.filter((_, i) => i !== index);
+      if (wasLast && next.length > 0) {
+        const lastSep = next[next.length - 1];
+        if (lastSep === ',' || lastSep === ';' || lastSep === '+' || lastSep === '(') {
+          next[next.length - 1] = '';
+        }
+      }
+      return next;
+    });
+    setActiveSeparatorIndex(null);
+  };
+
+  const handleUpdateCidSeparator = (index: number, sep: string) => {
+    setCidSeparators(prev => {
+      const next = [...prev];
+      next[index] = sep;
+      return next;
+    });
+    setActiveSeparatorIndex(null);
+  };
+
+  const handleCidSearchKeyDown = (e: React.KeyboardEvent<HTMLInputElement>) => {
+    if (e.key === 'Enter') {
+      e.preventDefault();
+      if (filteredCidMatches.length > 0) {
+        handleAddCid(filteredCidMatches[0].raw);
+      } else if (cidSearch.trim().length > 0) {
+        handleAddCid(cidSearch.trim());
+      }
+    } else if (e.key === 'Escape') {
+      setShowCidDropdown(false);
+    }
+  };
 
   // Filter exams based on search query, integrating custom exams into the official catalog
   const baseExams = examCategory === 'laboratorial' ? UNIQUE_LAB_EXAMS : UNIQUE_IMAGE_EXAMS;
@@ -473,6 +592,16 @@ export default function QuickDocumentModal({
       return;
     }
 
+    if (docType === 'referral' && isRichTextEmpty(referralText)) {
+      dialog.alert("Atenção", "Por favor, digite o texto do encaminhamento.");
+      return;
+    }
+
+    if (docType === 'report' && isRichTextEmpty(reportText) && selectedCids.length === 0) {
+      dialog.alert("Atenção", "Por favor, escreva o corpo do laudo ou selecione ao menos um CID.");
+      return;
+    }
+
     setLoading(true);
     try {
       const payload = {
@@ -483,11 +612,17 @@ export default function QuickDocumentModal({
           ? { items: prescriptionItems } 
           : docType === 'referral' 
             ? { text: referralText }
-            : { 
-                examCategory, 
-                selectedExams: finalSelected, 
-                customExams: '' 
-              }
+            : docType === 'report'
+              ? {
+                  text: reportText,
+                  cids: selectedCids,
+                  cidSeparators
+                }
+              : { 
+                  examCategory, 
+                  selectedExams: finalSelected, 
+                  customExams: '' 
+                }
       };
 
       const { data, error } = await api.createDocument(payload);
@@ -528,7 +663,7 @@ export default function QuickDocumentModal({
         <div className="p-4 border-b border-slate-200 flex justify-between items-center bg-slate-50 shrink-0">
           <div>
             <h3 className="font-bold text-slate-800 text-lg">Novo Documento Médico</h3>
-            <p className="text-xs text-slate-500">Gere receitas, encaminhamentos ou solicitações de exames.</p>
+            <p className="text-xs text-slate-500">Gere receitas, encaminhamentos, laudos ou solicitações de exames.</p>
           </div>
           <button 
             onClick={onClose} 
@@ -542,53 +677,65 @@ export default function QuickDocumentModal({
         <div className="p-6 flex-1 overflow-y-auto space-y-6" onContextMenu={handleContextMenu}>
           
           {/* Main Document Type Selector */}
-          <div className="grid grid-cols-2 md:grid-cols-4 gap-2.5">
+          <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-5 gap-2.5">
             <button
               type="button"
               onClick={() => setDocType('prescription')}
-              className={`py-3 px-3 rounded-xl border-2 font-bold transition-all text-xs sm:text-sm flex items-center justify-center gap-1.5 ${
+              className={`py-3 px-2.5 rounded-xl border-2 font-bold transition-all text-xs sm:text-sm flex items-center justify-center gap-1.5 ${
                 docType === 'prescription'
                   ? 'border-blue-900 bg-blue-50 text-blue-900 shadow-sm'
                   : 'border-slate-200 text-slate-500 hover:bg-slate-50'
               }`}
             >
-              <FileText size={16} />
+              <FileText size={16} className="shrink-0" />
               Receita Simples
             </button>
             <button
               type="button"
               onClick={() => setDocType('special_prescription')}
-              className={`py-3 px-3 rounded-xl border-2 font-bold transition-all text-xs sm:text-sm flex items-center justify-center gap-1.5 ${
+              className={`py-3 px-2.5 rounded-xl border-2 font-bold transition-all text-xs sm:text-sm flex items-center justify-center gap-1.5 ${
                 docType === 'special_prescription'
                   ? 'border-purple-800 bg-purple-50 text-purple-900 shadow-sm'
                   : 'border-slate-200 text-slate-500 hover:bg-slate-50'
               }`}
             >
-              <ShieldAlert size={16} className="text-purple-700" />
+              <ShieldAlert size={16} className="text-purple-700 shrink-0" />
               Receita Especial
             </button>
             <button
               type="button"
               onClick={() => setDocType('referral')}
-              className={`py-3 px-3 rounded-xl border-2 font-bold transition-all text-xs sm:text-sm flex items-center justify-center gap-1.5 ${
+              className={`py-3 px-2.5 rounded-xl border-2 font-bold transition-all text-xs sm:text-sm flex items-center justify-center gap-1.5 ${
                 docType === 'referral'
-                  ? 'border-blue-900 bg-blue-50 text-blue-900 shadow-sm'
+                  ? 'border-emerald-800 bg-emerald-50 text-emerald-900 shadow-sm'
                   : 'border-slate-200 text-slate-500 hover:bg-slate-50'
               }`}
             >
-              <FileText size={16} />
+              <FileText size={16} className="shrink-0" />
               Encaminhamento
             </button>
             <button
               type="button"
+              onClick={() => setDocType('report')}
+              className={`py-3 px-2.5 rounded-xl border-2 font-bold transition-all text-xs sm:text-sm flex items-center justify-center gap-1.5 ${
+                docType === 'report'
+                  ? 'border-sky-800 bg-sky-50 text-sky-900 shadow-sm'
+                  : 'border-slate-200 text-slate-500 hover:bg-slate-50'
+              }`}
+            >
+              <ClipboardCheck size={16} className="shrink-0" />
+              Laudo
+            </button>
+            <button
+              type="button"
               onClick={() => setDocType('exam')}
-              className={`py-3 px-3 rounded-xl border-2 font-bold transition-all text-xs sm:text-sm flex items-center justify-center gap-1.5 ${
+              className={`py-3 px-2.5 rounded-xl border-2 font-bold transition-all text-xs sm:text-sm flex items-center justify-center gap-1.5 ${
                 docType === 'exam'
                   ? 'border-blue-900 bg-blue-50 text-blue-900 shadow-sm'
                   : 'border-slate-200 text-slate-500 hover:bg-slate-50'
               }`}
             >
-              <Activity size={16} />
+              <Activity size={16} className="shrink-0" />
               Exames
             </button>
           </div>
@@ -705,15 +852,273 @@ export default function QuickDocumentModal({
 
           {/* REFERRAL FORM */}
           {docType === 'referral' && (
-            <div className="space-y-4">
-              <label className="block text-xs font-bold text-slate-500 uppercase">Texto do Encaminhamento</label>
-              <textarea
-                rows={10}
+            <div className="space-y-3 animate-fade-in">
+              <div className="flex justify-between items-center">
+                <label className="block text-xs font-bold text-slate-600 uppercase">
+                  Texto do Encaminhamento
+                </label>
+                <span className="text-[10px] text-slate-400">
+                  2x clique direito no editor para usar/criar rotinas
+                </span>
+              </div>
+              <RichTextEditor
                 value={referralText}
-                onChange={e => setReferralText(e.target.value)}
+                onChange={setReferralText}
+                fieldId="referral"
+                colorTheme="emerald"
                 placeholder="Descreva o motivo do encaminhamento, especialidade médica e observações clínicas..."
-                className="w-full p-4 border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-900 outline-none text-sm text-slate-800 leading-relaxed"
+                className="min-h-[280px]"
               />
+            </div>
+          )}
+
+          {/* REPORT (LAUDO) FORM */}
+          {docType === 'report' && (
+            <div className="space-y-5 animate-fade-in">
+              <div className="space-y-2">
+                <div className="flex justify-between items-center">
+                  <label className="block text-xs font-bold text-slate-600 uppercase">
+                    Corpo do Laudo Médico
+                  </label>
+                  <span className="text-[10px] text-slate-400">
+                    2x clique direito no editor para usar/criar rotinas
+                  </span>
+                </div>
+                <RichTextEditor
+                  value={reportText}
+                  onChange={setReportText}
+                  fieldId="report"
+                  colorTheme="blue"
+                  placeholder="Descreva o laudo médico, histórico clínico, evolução, achados e conclusões..."
+                  className="min-h-[260px]"
+                />
+              </div>
+
+              {/* CID-10 Auto-Search Input */}
+              <div className="pt-2 border-t border-slate-200 space-y-3">
+                <div className="relative" ref={cidDropdownRef}>
+                  <div className="flex justify-between items-center mb-1.5 flex-wrap gap-2">
+                    <label className="text-xs font-bold text-slate-600 uppercase flex items-center gap-1.5">
+                      <span>CID-10 (Código ou Condição Clínica)</span>
+                      {cidCatalogLoading && (
+                        <span className="inline-flex items-center gap-1 text-[10px] font-medium text-blue-700 normal-case">
+                          <Loader size={12} className="animate-spin" /> Carregando lista...
+                        </span>
+                      )}
+                    </label>
+                    <span className="text-[10px] text-slate-400">
+                      Pesquise pelo código (ex: I10) ou nome da doença • Enter para inserir
+                    </span>
+                  </div>
+
+                  <div className="relative">
+                    <input
+                      type="text"
+                      className="w-full pl-10 pr-9 py-2.5 bg-white border border-slate-300 rounded-xl focus:ring-2 focus:ring-blue-900 outline-none transition-all text-sm text-slate-800 placeholder:text-slate-400"
+                      placeholder="Digite código CID ou nome da condição (ex: F41, Hipertensão, Diabetes)..."
+                      value={cidSearch}
+                      onChange={e => {
+                        setCidSearch(e.target.value);
+                        setShowCidDropdown(true);
+                      }}
+                      onFocus={() => setShowCidDropdown(true)}
+                      onKeyDown={handleCidSearchKeyDown}
+                    />
+                    <Search size={17} className="absolute left-3 top-1/2 -translate-y-1/2 text-slate-400" />
+                    {cidSearch && (
+                      <button
+                        type="button"
+                        onClick={() => setCidSearch('')}
+                        className="absolute right-2.5 top-1/2 -translate-y-1/2 text-slate-400 hover:text-slate-700 p-1 rounded-full hover:bg-slate-100"
+                        title="Limpar busca"
+                      >
+                        <X size={14} />
+                      </button>
+                    )}
+                  </div>
+
+                  {/* CID Autocomplete Dropdown */}
+                  {showCidDropdown && (
+                    <div className="absolute z-30 left-0 right-0 mt-1 bg-white border border-slate-200 rounded-xl shadow-xl max-h-64 overflow-y-auto divide-y divide-slate-100">
+                      {cidCatalogLoading && cidCatalog.length === 0 ? (
+                        <div className="p-4 text-center text-xs text-slate-500 flex items-center justify-center gap-2">
+                          <Loader size={14} className="animate-spin text-blue-700" />
+                          Carregando tabela CID-10...
+                        </div>
+                      ) : filteredCidMatches.length > 0 ? (
+                        filteredCidMatches.map((entry, idx) => (
+                          <div
+                            key={entry.raw}
+                            onClick={() => handleAddCid(entry.raw)}
+                            className={`w-full text-left px-4 py-2.5 hover:bg-blue-50 text-xs font-medium text-slate-700 flex justify-between items-center gap-3 cursor-pointer select-none transition-colors ${
+                              idx === 0 ? 'bg-blue-50/60 text-blue-950' : ''
+                            }`}
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                              <span className="px-2 py-0.5 bg-blue-100 text-blue-900 font-bold rounded-md font-mono text-[11px] shrink-0">
+                                {entry.code}
+                              </span>
+                              <span className="truncate font-semibold text-slate-800">
+                                {entry.name || entry.raw}
+                              </span>
+                            </div>
+                            {idx === 0 && (
+                              <span className="text-[10px] bg-blue-100 text-blue-800 font-bold px-1.5 py-0.5 rounded uppercase shrink-0">
+                                Enter ↵
+                              </span>
+                            )}
+                          </div>
+                        ))
+                      ) : (
+                        <div className="p-3 text-center text-xs text-slate-400">
+                          {cidSearch.trim() ? (
+                            <span>
+                              Nenhum CID encontrado para "<b>{cidSearch}</b>". Pressione <b>Enter</b> para inserir manualmente.
+                            </span>
+                          ) : (
+                            <span>Digite um código ou nome de condição para buscar...</span>
+                          )}
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+
+                {/* Selected CID Tags + Clickable Separators */}
+                <div>
+                  <div className="flex justify-between items-center mb-2">
+                    <label className="block text-xs font-bold text-slate-600 uppercase">
+                      CIDs Selecionados ({selectedCids.length})
+                    </label>
+                    {selectedCids.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setSelectedCids([]);
+                          setCidSeparators([]);
+                          setActiveSeparatorIndex(null);
+                        }}
+                        className="text-xs text-red-500 hover:text-red-700 font-medium"
+                      >
+                        Remover Todos
+                      </button>
+                    )}
+                  </div>
+
+                  {selectedCids.length === 0 ? (
+                    <div className="p-4 border-2 border-dashed border-slate-200 rounded-xl text-center text-slate-400 text-xs">
+                      Nenhum CID adicionado. Use a busca acima para adicionar um ou mais códigos CID-10 e escolher os separadores entre eles.
+                    </div>
+                  ) : (
+                    <div className="space-y-2.5">
+                      <div className="flex flex-wrap items-center gap-2 p-3 bg-slate-50 border border-slate-200 rounded-xl">
+                        {selectedCids.map((cid, index) => {
+                          const isLast = index === selectedCids.length - 1;
+                          const currentSep =
+                            cidSeparators[index] !== undefined
+                              ? cidSeparators[index]
+                              : isLast
+                                ? ''
+                                : ',';
+                          const isPopoverOpen = activeSeparatorIndex === index;
+
+                          return (
+                            <React.Fragment key={`${cid}-${index}`}>
+                              <span className="inline-flex items-center gap-1.5 px-3 py-1.5 bg-blue-900 text-white rounded-lg text-xs font-semibold shadow-sm animate-fade-in max-w-full">
+                                <span className="truncate max-w-[320px]" title={cid}>
+                                  {cid}
+                                </span>
+                                <button
+                                  type="button"
+                                  onClick={() => handleRemoveCid(index)}
+                                  className="p-0.5 hover:bg-blue-800 rounded-full transition-colors text-blue-200 hover:text-white shrink-0"
+                                  title="Remover CID"
+                                >
+                                  <X size={12} />
+                                </button>
+                              </span>
+
+                              {/* Clickable Separator Token */}
+                              <div className="relative cid-separator-popover-area">
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setActiveSeparatorIndex(isPopoverOpen ? null : index)
+                                  }
+                                  title="Clique para escolher o separador na impressão"
+                                  className={`px-2.5 py-1.5 rounded-lg text-xs font-mono font-bold border transition-all flex items-center gap-1 ${
+                                    isPopoverOpen
+                                      ? 'bg-blue-100 border-blue-600 text-blue-900 ring-2 ring-blue-200'
+                                      : currentSep
+                                        ? 'bg-white border-slate-300 text-slate-800 hover:border-blue-500 hover:text-blue-900 shadow-2xs'
+                                        : 'bg-white/70 border-dashed border-slate-300 text-slate-400 hover:border-blue-400 hover:text-blue-700'
+                                  }`}
+                                >
+                                  <span>{currentSep || '+ sep'}</span>
+                                  <ChevronDown size={11} className="opacity-60" />
+                                </button>
+
+                                {isPopoverOpen && (
+                                  <div className="absolute left-0 top-full mt-1.5 z-40 bg-white border border-slate-200 rounded-xl shadow-2xl p-1.5 w-48 animate-scale-in">
+                                    <div className="px-2 py-1 text-[10px] font-bold uppercase tracking-wider text-slate-400 border-b border-slate-100 mb-1">
+                                      Separador na impressão
+                                    </div>
+                                    <div className="space-y-0.5">
+                                      {CID_SEPARATOR_OPTIONS.map((opt, optIdx) => (
+                                        <button
+                                          key={opt.value}
+                                          type="button"
+                                          onClick={() => handleUpdateCidSeparator(index, opt.value)}
+                                          className={`w-full text-left px-2.5 py-1.5 rounded-lg text-xs flex items-center justify-between transition-colors ${
+                                            currentSep === opt.value
+                                              ? 'bg-blue-50 text-blue-900 font-bold'
+                                              : 'text-slate-700 hover:bg-slate-100'
+                                          }`}
+                                        >
+                                          <span className="flex items-center gap-2">
+                                            <span className="text-[10px] text-slate-400 font-mono">
+                                              {optIdx + 1}.
+                                            </span>
+                                            <span className="font-mono font-bold text-sm px-1.5 py-0.5 bg-slate-100 rounded text-slate-900">
+                                              "{opt.label}"
+                                            </span>
+                                          </span>
+                                          <span className="text-[11px] text-slate-500">
+                                            {opt.description}
+                                          </span>
+                                        </button>
+                                      ))}
+                                      {currentSep !== '' && (
+                                        <button
+                                          type="button"
+                                          onClick={() => handleUpdateCidSeparator(index, '')}
+                                          className="w-full text-left px-2.5 py-1.5 rounded-lg text-[11px] text-slate-500 hover:bg-red-50 hover:text-red-600 transition-colors border-t border-slate-100 mt-1 pt-1.5"
+                                        >
+                                          Sem separador
+                                        </button>
+                                      )}
+                                    </div>
+                                  </div>
+                                )}
+                              </div>
+                            </React.Fragment>
+                          );
+                        })}
+                      </div>
+
+                      {/* Live Print Preview */}
+                      <div className="px-3.5 py-2.5 bg-sky-50/70 border border-sky-200/80 rounded-xl text-xs text-slate-700">
+                        <span className="font-bold text-sky-900 uppercase tracking-wide mr-2">
+                          Pré-visualização CID-10 no papel:
+                        </span>
+                        <span className="font-semibold text-slate-900">
+                          {formatCidChain(selectedCids, cidSeparators)}
+                        </span>
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </div>
             </div>
           )}
 
