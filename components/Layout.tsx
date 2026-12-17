@@ -1,5 +1,5 @@
 
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import { 
   Menu, Calendar, Users, FileText, UserPlus, 
   LogOut, Bell, ChevronLeft, ChevronRight, UserCircle, Home, CheckCircle, X, DollarSign
@@ -8,18 +8,49 @@ import { useAuth } from '../App';
 import ChatWidget from './Chat';
 import { Link, useLocation, useNavigate } from 'react-router-dom';
 import { api } from '../supabaseClient';
-import { UserRole } from '../types';
+import { Appointment, UserRole } from '../types';
 import { useCachedLogo } from '../utils/logoCache';
+import { analyzeUnpaidAppointments, fetchPricingRulesFromSupabase } from '../data/financialData';
 
 export default function Layout({ children }: { children?: React.ReactNode }) {
   const { user, logout, notifications, setNotifications } = useAuth();
   const [sidebarOpen, setSidebarOpen] = useState(false);
   const [collapsed, setCollapsed] = useState(false);
   const [showNotifications, setShowNotifications] = useState(false);
+  const [unpaidCount, setUnpaidCount] = useState(0);
   const location = useLocation();
   const navigate = useNavigate();
 
   const { src: logoSrc, onError: handleLogoError } = useCachedLogo();
+
+  useEffect(() => {
+    let active = true;
+    const loadUnpaidCount = async () => {
+      if (!user) return;
+      try {
+        const [{ data: aptData }, rules] = await Promise.all([
+          api.getAppointments(),
+          fetchPricingRulesFromSupabase(),
+        ]);
+        if (!active) return;
+        const scoped = ((aptData as Appointment[]) || []).filter(a =>
+          user.role === UserRole.DOCTOR ? a.doctor_id === user.id : true
+        );
+        const summary = analyzeUnpaidAppointments(scoped, rules);
+        setUnpaidCount(summary.overdueAppointments.length);
+      } catch {
+        // Ignore silent badge refresh error
+      }
+    };
+
+    void loadUnpaidCount();
+    const handleFinancialUpdated = () => void loadUnpaidCount();
+    window.addEventListener('genesis-financial-updated', handleFinancialUpdated);
+    return () => {
+      active = false;
+      window.removeEventListener('genesis-financial-updated', handleFinancialUpdated);
+    };
+  }, [user, location.pathname]);
 
   const navItems = [
     { icon: Home, label: 'Dashboard', path: '/dashboard' },
@@ -27,7 +58,7 @@ export default function Layout({ children }: { children?: React.ReactNode }) {
     { icon: Users, label: 'Pacientes', path: '/patients' },
   ];
 
-  if (user?.role === UserRole.ADMIN || user?.role === UserRole.DOCTOR) {
+  if (user?.role === UserRole.ADMIN || user?.role === UserRole.DOCTOR || user?.role === UserRole.RECEPTIONIST) {
     navItems.push({ icon: DollarSign, label: 'Financeiro', path: '/financial' });
   }
 
@@ -107,7 +138,19 @@ export default function Layout({ children }: { children?: React.ReactNode }) {
                 title={collapsed ? item.label : ''}
               >
                 <item.icon size={22} />
-                {!collapsed && <span className="font-medium">{item.label}</span>}
+                {!collapsed && (
+                  <span className="font-medium flex-1 flex items-center justify-between gap-2">
+                    <span>{item.label}</span>
+                    {item.path === '/financial' && unpaidCount > 0 && (
+                      <span
+                        className="text-[11px] font-mono tabular-nums text-amber-300 font-semibold"
+                        title={`${unpaidCount} consulta(s) sem pagamento`}
+                      >
+                        {unpaidCount}
+                      </span>
+                    )}
+                  </span>
+                )}
               </Link>
             ))}
           </nav>
@@ -192,18 +235,31 @@ export default function Layout({ children }: { children?: React.ReactNode }) {
                     </div>
                   </div>
                   <div className="max-h-60 overflow-y-auto">
-                    {notifications.map(n => (
-                      <div key={n.id} className="p-3 border-b border-slate-50 last:border-0 hover:bg-slate-50 text-slate-600 flex justify-between items-start gap-2 relative group/item">
-                        <span className="flex-1">{n.content}</span>
-                        <button 
-                          onClick={() => handleMarkRead(n.id)}
-                          className="text-slate-300 hover:text-red-500 p-1 transition-colors"
-                          title="Marcar como lida"
-                        >
-                          <X size={14} />
-                        </button>
-                      </div>
-                    ))}
+                    {notifications.map(n => {
+                      const isFinancial = typeof n.content === 'string' && n.content.startsWith('Alerta Financeiro:');
+                      return (
+                        <div key={n.id} className="p-3 border-b border-slate-50 last:border-0 hover:bg-slate-50 text-slate-600 flex justify-between items-start gap-2 relative group/item">
+                          <span
+                            onClick={() => {
+                              if (isFinancial) {
+                                setShowNotifications(false);
+                                navigate('/financial');
+                              }
+                            }}
+                            className={`flex-1 ${isFinancial ? 'cursor-pointer text-amber-900 font-medium hover:underline' : ''}`}
+                          >
+                            {n.content}
+                          </span>
+                          <button 
+                            onClick={() => handleMarkRead(n.id)}
+                            className="text-slate-300 hover:text-red-500 p-1 transition-colors"
+                            title="Marcar como lida"
+                          >
+                            <X size={14} />
+                          </button>
+                        </div>
+                      );
+                    })}
                   </div>
                 </div>
               )}

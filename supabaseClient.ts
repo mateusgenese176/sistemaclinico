@@ -374,4 +374,97 @@ export const api = {
         .single();
     }
   },
+
+  // Notifications creation helper (used for deterministic unpaid appointment alerts)
+  createNotification: async (userId: string, content: string) =>
+    supabase.from('notifications').insert({ user_id: userId, content, read: false }).select().single(),
+
+  // Clinic-wide Financial Pricing Configuration in Supabase (stored in routines table)
+  getFinancialPricingConfig: async () => {
+    return supabase
+      .from('routines')
+      .select('*')
+      .eq('field_id', 'financial_pricing_config')
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+  },
+  saveFinancialPricingConfig: async (userId: string, rules: any[]) => {
+    const { data: existing } = await supabase
+      .from('routines')
+      .select('id')
+      .eq('field_id', 'financial_pricing_config')
+      .order('created_at', { ascending: false })
+      .limit(1)
+      .maybeSingle();
+
+    if (existing?.id) {
+      return supabase
+        .from('routines')
+        .update({
+          content: JSON.stringify(rules),
+          name: 'Tabela Padrão de Planos e Consultas'
+        })
+        .eq('id', existing.id)
+        .select()
+        .single();
+    } else {
+      return supabase
+        .from('routines')
+        .insert({
+          user_id: userId,
+          field_id: 'financial_pricing_config',
+          name: 'Tabela Padrão de Planos e Consultas',
+          shortcut: '',
+          content: JSON.stringify(rules)
+        })
+        .select()
+        .single();
+    }
+  },
+
+  // Clinic-wide Financial Repasses in Supabase (stored in routines table)
+  getFinancialRepasses: async () => {
+    return supabase
+      .from('routines')
+      .select('*')
+      .eq('field_id', 'financial_repass_entry')
+      .order('created_at', { ascending: false });
+  },
+  saveFinancialRepass: async (userId: string, repass: { id: string; description: string; date: string; content: string }) => {
+    const isExistingUuid = /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i.test(repass.id);
+    if (isExistingUuid) {
+      const { data: existing } = await supabase
+        .from('routines')
+        .select('id')
+        .eq('id', repass.id)
+        .maybeSingle();
+
+      if (existing?.id) {
+        return supabase
+          .from('routines')
+          .update({
+            name: repass.description,
+            shortcut: repass.date,
+            content: repass.content
+          })
+          .eq('id', existing.id)
+          .select()
+          .single();
+      }
+    }
+
+    return supabase
+      .from('routines')
+      .insert({
+        user_id: userId,
+        field_id: 'financial_repass_entry',
+        name: repass.description,
+        shortcut: repass.date,
+        content: repass.content
+      })
+      .select()
+      .single();
+  },
+  deleteFinancialRepass: async (id: string) => supabase.from('routines').delete().eq('id', id),
 };

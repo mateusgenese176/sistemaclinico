@@ -15,6 +15,7 @@ import FinancialDashboard from './pages/FinancialDashboard';
 import AnamnesisSession from './pages/AnamnesisSession';
 import { DialogProvider } from './components/Dialog';
 import { preloadLogoToCache } from './utils/logoCache';
+import { syncUnpaidConsultationsNotification } from './data/financialData';
 
 // Auth Context
 interface AuthContextType {
@@ -57,7 +58,7 @@ export default function App() {
     }
   }, []);
 
-  // Poll notifications if user is logged in
+  // Poll notifications if user is logged in + deterministic check for unpaid consultations
   useEffect(() => {
     if (user) {
       const fetchNotifs = async () => {
@@ -70,9 +71,19 @@ export default function App() {
           // Em caso de erro, mantém o array vazio ou o estado anterior, não define como null
         }
       };
-      fetchNotifs();
+
+      const checkUnpaidAndNotify = async () => {
+        await syncUnpaidConsultationsNotification(user.id, user.role);
+        await fetchNotifs();
+      };
+
+      void checkUnpaidAndNotify();
       const interval = setInterval(fetchNotifs, 10000);
-      return () => clearInterval(interval);
+      const unpaidInterval = setInterval(checkUnpaidAndNotify, 5 * 60 * 1000);
+      return () => {
+        clearInterval(interval);
+        clearInterval(unpaidInterval);
+      };
     }
   }, [user]);
 
@@ -126,7 +137,7 @@ export default function App() {
                       <Route path="/patients/new" element={<PatientCreate />} />
                       <Route path="/patients/:id" element={<PatientProfile />} />
                       <Route path="/profile" element={<UserProfile />} />
-                      <Route path="/financial" element={(user.role === UserRole.ADMIN || user.role === UserRole.DOCTOR) ? <FinancialDashboard /> : <Navigate to="/dashboard" />} />
+                      <Route path="/financial" element={(user.role === UserRole.ADMIN || user.role === UserRole.DOCTOR || user.role === UserRole.RECEPTIONIST) ? <FinancialDashboard /> : <Navigate to="/dashboard" />} />
                       <Route path="/admin" element={user.role === UserRole.ADMIN ? <AdminPage /> : <Navigate to="/dashboard" />} />
                       <Route path="*" element={<Navigate to="/dashboard" />} />
                     </Routes>

@@ -136,3 +136,27 @@ export interface ExamRoutine {
   description?: string;
   created_at: string;
 }
+
+export interface PlanPricingRule {
+  id: string;
+  key: string;
+  label: string;
+  firstPrice: number;
+  returnPrice: number;
+  continuityPrice: number;
+  expectedRepassPercent: number;
+}
+
+export interface FinancialRepass {
+  id: string;
+  date: string;
+  plan: string;
+  description: string;
+  paymentMethod: string;
+  amount: number;
+  linkedAppointmentIds: string[];
+  notes?: string;
+  createdBy?: string;
+  createdAt: string;
+}
+

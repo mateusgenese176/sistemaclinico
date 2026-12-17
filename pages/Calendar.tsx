@@ -11,6 +11,13 @@ import {
 import { useAuth } from '../App';
 import { useNavigate } from 'react-router-dom';
 import { useDialog } from '../components/Dialog';
+import { PlanPricingRule } from '../types';
+import {
+  DEFAULT_PLAN_PRICING_RULES,
+  fetchPricingRulesFromSupabase,
+  getDefaultPriceForAppointment,
+  getStoredPricingRules,
+} from '../data/financialData';
 
 import { 
   format, startOfMonth, endOfMonth, startOfWeek, endOfWeek, 
@@ -39,6 +46,7 @@ export default function CalendarPage() {
   const [editingId, setEditingId] = useState<string | null>(null);
   const [searchTerm, setSearchTerm] = useState('');
   const [selectedPatientName, setSelectedPatientName] = useState('');
+  const [pricingRules, setPricingRules] = useState<PlanPricingRule[]>(() => getStoredPricingRules());
   const [newApt, setNewApt] = useState({ 
     patient_id: '', doctor_id: user?.role === 'doctor' ? user.id : '', 
     start_time: '08:00', date: date.toISOString().split('T')[0], type: 'first' as const,
@@ -62,6 +70,7 @@ export default function CalendarPage() {
     api.getPatients().then(({ data }) => setPatients((data as Patient[]) || []));
     // Carrega todos para o "Próximo Paciente"
     api.getAppointments().then(({ data }) => setAllAppointments((data as Appointment[]) || []));
+    fetchPricingRulesFromSupabase().then(rules => setPricingRules(rules));
   }, []);
 
   const fetchData = async () => {
@@ -180,10 +189,12 @@ export default function CalendarPage() {
       setSelectedPatientName(apt.patient?.name || '');
     } else {
       setEditingId(null);
+      const defaultPlan = pricingRules[0]?.key || 'particular';
+      const defaultPrice = getDefaultPriceForAppointment(defaultPlan, 'first', pricingRules);
       setNewApt({ 
         patient_id: '', doctor_id: user?.role === 'doctor' ? user.id : '', 
         start_time: '08:00', date: date.toISOString().split('T')[0],
-        type: 'first', plan: 'particular', price: ''
+        type: 'first', plan: defaultPlan, price: defaultPrice > 0 ? defaultPrice : ''
       });
       setSelectedPatientName('');
     }
@@ -203,6 +214,7 @@ export default function CalendarPage() {
     try {
       const payload = { ...newApt, price: parseFloat(newApt.price) || 0 };
       editingId ? await api.updateAppointment(editingId, payload) : await api.createAppointment(payload);
+      window.dispatchEvent(new CustomEvent('genesis-financial-updated'));
       setShowModal(false);
       fetchData();
     } catch (e) { setError('Erro ao salvar.'); }
@@ -641,7 +653,15 @@ export default function CalendarPage() {
                       <select 
                         className="w-full mt-1 bg-white border border-slate-200 rounded-xl p-2.5 text-sm outline-none focus:ring-2 focus:ring-blue-900 appearance-none"
                         value={newApt.type}
-                        onChange={e => setNewApt({...newApt, type: e.target.value as any})}
+                        onChange={e => {
+                          const nextType = e.target.value as any;
+                          const suggested = getDefaultPriceForAppointment(newApt.plan, nextType, pricingRules);
+                          setNewApt({
+                            ...newApt,
+                            type: nextType,
+                            price: !editingId ? (suggested > 0 ? suggested : 0) : newApt.price
+                          });
+                        }}
                       >
                          <option value="first">Consulta</option>
                          <option value="return">Retorno</option>
@@ -649,16 +669,49 @@ export default function CalendarPage() {
                       </select>
                    </div>
                    <div>
-                      <label className="text-[10px] font-bold text-slate-400 uppercase ml-1">Valor (R$)</label>
-                      <input 
-                        type="number"
-                        step="0.01"
-                        className="w-full mt-1 bg-white border border-slate-200 rounded-xl p-2.5 text-sm outline-none focus:ring-2 focus:ring-blue-900"
-                        placeholder="0,00"
-                        value={newApt.price}
-                        onChange={e => setNewApt({...newApt, price: e.target.value})}
-                      />
+                      <label className="text-[10px] font-bold text-slate-400 uppercase ml-1">Plano / Convênio</label>
+                      <select 
+                        className="w-full mt-1 bg-white border border-slate-200 rounded-xl p-2.5 text-sm outline-none focus:ring-2 focus:ring-blue-900 appearance-none"
+                        value={newApt.plan}
+                        onChange={e => {
+                          const nextPlan = e.target.value;
+                          const suggested = getDefaultPriceForAppointment(nextPlan, newApt.type, pricingRules);
+                          setNewApt({
+                            ...newApt,
+                            plan: nextPlan,
+                            price: !editingId ? (suggested > 0 ? suggested : 0) : newApt.price
+                          });
+                        }}
+                      >
+                         {(pricingRules.length > 0 ? pricingRules : DEFAULT_PLAN_PRICING_RULES).map(rule => (
+                           <option key={rule.key} value={rule.key}>{rule.label}</option>
+                         ))}
+                      </select>
                    </div>
+                </div>
+
+                <div>
+                   <div className="flex justify-between items-center">
+                     <label className="text-[10px] font-bold text-slate-400 uppercase ml-1">Valor (R$)</label>
+                     <button
+                       type="button"
+                       onClick={() => {
+                         const suggested = getDefaultPriceForAppointment(newApt.plan, newApt.type, pricingRules);
+                         setNewApt({ ...newApt, price: suggested });
+                       }}
+                       className="text-[10px] font-semibold text-blue-700 hover:underline"
+                     >
+                       Usar padrão ({getDefaultPriceForAppointment(newApt.plan, newApt.type, pricingRules).toLocaleString('pt-BR', { style: 'currency', currency: 'BRL' })})
+                     </button>
+                   </div>
+                   <input 
+                     type="number"
+                     step="0.01"
+                     className="w-full mt-1 bg-white border border-slate-200 rounded-xl p-2.5 text-sm outline-none focus:ring-2 focus:ring-blue-900"
+                     placeholder="0,00"
+                     value={newApt.price}
+                     onChange={e => setNewApt({...newApt, price: e.target.value})}
+                   />
                 </div>
 
                <div>
